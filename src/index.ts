@@ -23,7 +23,7 @@ import { openDb } from './business/db';
 import { BusinessMessageHandler } from './business/businessHandler';
 import { GroupAssistant } from './business/groupAssistant';
 import { insertGroupMessage } from './business/groupUpdates';
-import { GroupUpdatesScheduler } from './scheduler/groupUpdates';
+import { GroupUpdatesScheduler, ownerSheetDmEnabled } from './scheduler/groupUpdates';
 import { createCloudProvider } from './llm/provider';
 import { startDashboard } from './dashboard/dashboard';
 import { acquireBusinessLock } from './utils/instanceLock';
@@ -53,6 +53,8 @@ export type BotMode = 'baileys' | 'twilio' | 'cloud' | 'enhanced' | 'business';
 
 const MODES: BotMode[] = ['baileys', 'twilio', 'cloud', 'enhanced', 'business'];
 const DATA_DIR = './data';
+/** dashboard and manual are synonyms for the paste-into-console intake. */
+const BUSINESS_TRANSPORTS = ['dashboard', 'manual', 'baileys', 'twilio', 'cloud'];
 
 function resolveMode(): BotMode {
   const raw = (process.argv[2]?.replace(/^--mode=/, '') || process.env.BOT_MODE || 'baileys').toLowerCase();
@@ -127,13 +129,16 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
   logger.info({ dbPath, ...counts }, 'Business datastore ready');
 
   const transport = (process.env.BUSINESS_TRANSPORT || 'dashboard').toLowerCase();
+  if (!BUSINESS_TRANSPORTS.includes(transport)) {
+    logger.error({ transport }, `Unknown BUSINESS_TRANSPORT. Use one of: ${BUSINESS_TRANSPORTS.join(', ')}`);
+    process.exit(1);
+  }
   const dashboardMode = transport === 'dashboard' || transport === 'manual';
   const updatesGroupJid = (process.env.UPDATES_GROUP_JID || '').trim() || undefined;
   const dashboardPort = parseInt(process.env.DASHBOARD_PORT || '8787');
 
-  // Personal sheet DMs stay off unless OWNER_SHEET_DM=1.
-  const rawOwnerDm = (process.env.OWNER_SHEET_DM || '').trim().toLowerCase();
-  const sheetDmOn = rawOwnerDm === '1' || rawOwnerDm === 'true';
+  // Personal sheet DMs stay off unless OWNER_SHEET_DM is set.
+  const sheetDmOn = ownerSheetDmEnabled();
   const ownerDm = sheetDmOn ? config.whatsapp.owners : [];
 
   // Read-only: the cloud LLM powers answers in the group and dashboard, never parsing or mutations.
@@ -295,7 +300,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
     'Mode: business (the real subscription operation)',
     `Datastore: ${dbPath} — ${counts.customers} customers, ${counts.active} active subscriptions`,
     `Transport: ${dashboardMode ? 'dashboard (WhatsApp optional)' : transport}`,
-    `Nightly sheet: dashboard${!dashboardMode && updatesGroupJid ? ' + Updates group' : ''}${nightlyDm}`,
+    `Nightly sheet: dashboard${transport === 'baileys' && updatesGroupJid ? ' + Updates group' : ''}${nightlyDm}`,
     dashboardMode
       ? 'Updates: paste on dashboard, apply explicitly, then download the sheet'
       : 'Group bot: answers only when called (Bot, / Flower Bot, / BMF,)',
