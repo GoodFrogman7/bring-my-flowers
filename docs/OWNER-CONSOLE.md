@@ -62,6 +62,8 @@ To keep the existing group, set `BUSINESS_TRANSPORT=baileys` and
 still works as a fallback. `OWNER_SHEET_DM=1` re-enables personal sheet DMs (not
 recommended). `GROUP_SHEET_SEND=0` stops nightly group uploads.
 
+All posting to WhatsApp groups (sheets, summaries and replies to "Bot, …") is currently **paused** (`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`) until generated sheets match the team's sheets on about 95% of rows. Group messages are still read and stored. While paused, nothing is posted regardless of `GROUP_SHEET_SEND` or `GROUP_NIGHTLY_SUMMARY`.
+
 ## Switch business phone later (only if using legacy WhatsApp mode)
 
 1. `Stop-ScheduledTask -TaskName BringMyFlowersBot`

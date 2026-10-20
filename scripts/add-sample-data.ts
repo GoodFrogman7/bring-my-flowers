@@ -1,12 +1,14 @@
 /**
- * Add sample data to Excel for testing
+ * Add sample orders and deliveries to the Excel datastore for testing.
+ *
+ *   npm run add:sample
  */
 import { ExcelManager } from '../src/data/excelManager';
 import { loadConfig, ensureDirectories } from '../src/utils/config';
 import { Order, Delivery } from '../src/types';
 
 async function addSampleData() {
-  console.log('📝 Adding sample data to Excel...\n');
+  console.log('Adding sample data to Excel...\n');
 
   const config = loadConfig();
   ensureDirectories(config);
@@ -14,12 +16,11 @@ async function addSampleData() {
   const excelManager = new ExcelManager(
     config.excel.filePath,
     config.excel.backupPath,
-    false // Don't backup for sample data
+    false // no backup for sample data
   );
 
   const today = new Date().toISOString().split('T')[0];
 
-  // Sample orders
   const sampleOrders: Order[] = [
     {
       order_id: 'ORD-001',
@@ -65,10 +66,9 @@ async function addSampleData() {
   console.log('Adding sample orders...');
   for (const order of sampleOrders) {
     await excelManager.addOrder(order);
-    console.log(`✓ Added order ${order.order_id} for ${order.customer_name}`);
+    console.log(`Added order ${order.order_id} for ${order.customer_name}`);
   }
 
-  // Sample deliveries
   const sampleDeliveries: Delivery[] = [
     {
       delivery_id: 'DEL-001',
@@ -108,11 +108,11 @@ async function addSampleData() {
   console.log('\nAdding sample deliveries...');
   for (const delivery of sampleDeliveries) {
     await excelManager.addDelivery(delivery);
-    console.log(`✓ Added delivery ${delivery.delivery_id} for ${delivery.customer_name}`);
+    console.log(`Added delivery ${delivery.delivery_id} for ${delivery.customer_name}`);
   }
 
-  console.log('\n✅ Sample data added successfully!');
-  console.log(`\nYou can now test the chatbot by sending messages from:`);
+  console.log('\nSample data added successfully.');
+  console.log('\nYou can now test the chatbot by sending messages from:');
   console.log('- +919876543210 (Rajesh Kumar - has order)');
   console.log('- +919876543211 (Priya Sharma - has order)');
   console.log('- +919876543212 (Anita Desai - has order)');
@@ -123,4 +123,3 @@ async function addSampleData() {
 }
 
 addSampleData().catch(console.error);
-

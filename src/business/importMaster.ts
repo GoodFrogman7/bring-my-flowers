@@ -10,26 +10,24 @@ import {
   isOneTimeId,
   normalizeCustomerId
 } from './parse';
-import { addDays, weekdayLabel, weekdayOf, weekdaysMentioned } from './dates';
+import { addDays, todayIST, weekdayLabel, weekdayOf, weekdaysMentioned } from './dates';
 import logger from '../utils/logger';
 
 /**
- * Import the owner's Master workbook (MASTER tab) into the datastore.
+ * Imports the owner's Master workbook (MASTER tab) into the datastore. This is a
+ * migration tool, not a sync: every run wipes and reloads. Unparseable rows go
+ * into the report instead of throwing.
  *
  * Master facts (docs/BUSINESS.md):
- *  - One row = one customer-CYCLE (renewals append rows; 'Active 1' marks the
- *    current cycle, 'Renewed' rows are history).
+ *  - One row = one customer-CYCLE. Renewals append rows; 'Active 1' marks the
+ *    current cycle and 'Renewed' rows are history.
  *  - Weekly cycles: 4 date-pairs (planned + changed/rescheduled).
  *  - Biweekly cycles: the same pairs hold TWO deliveries each (the week's
- *    first and second visit) — 8 deliveries total.
+ *    first and second visit), 8 deliveries total.
  *  - 'Bouquet' rows are one-time orders with their own B-prefix ID scheme.
- *
- * The import is idempotent per run (wipes and reloads — it is a migration
- * tool, not a sync) and tolerant: unparseable rows land in the report, never
- * throw.
  */
 
-// MASTER tab column indexes (0-based) — from the real Apr-2026 workbook.
+// MASTER tab column indexes (0-based), from the real Apr-2026 workbook.
 const COL = {
   ACTIVE: 0,
   DATE: 1,
@@ -55,6 +53,8 @@ const COL = {
   DELIVERY_DATES_START: 32 // 4 pairs: (1st del, 1st chngd), … (4th del, 4th chngd)
 } as const;
 
+const DATE_PAIRS = 4;
+
 export interface ImportReport {
   totalRows: number;
   subscriptionRows: number;
@@ -68,6 +68,7 @@ export interface ImportReport {
 }
 
 interface MasterRow {
+  /** 1-based sheet row, header included, for warnings. */
   rowNumber: number;
   cells: unknown[];
 }
@@ -85,23 +86,41 @@ function num(row: MasterRow, col: number): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** The (planned, changed) date pair at index `pair` as YYYY-MM-DD, or '' when blank. */
+function datePair(row: MasterRow, pair: number): [string, string] {
+  const start = COL.DELIVERY_DATES_START + pair * 2;
+  return [serialToDate(cell(row, start)), serialToDate(cell(row, start + 1))];
+}
+
 /**
- * A biweekly customer's second weekday. The Master has no column for it, so
- * read it off the first date-pair that has both visits filled in; fall back to
- * the second weekday named in the Day cell ("Thursday n Sunday").
+ * A biweekly customer's other visit weekday. The Master has no column for it.
+ * Each date pair holds a week's two visits in either order, and the Day cell
+ * names one of them, so the answer is the visit weekday that isn't the Day
+ * cell's. If the Day cell matches neither (it went stale), use the first pair's
+ * second visit; with no dates, the other weekday named in the Day cell
+ * ("Thursday n Sunday").
  */
 function secondWeekday(row: MasterRow): string {
-  for (let pair = 0; pair < 4; pair++) {
-    const first = serialToDate(cell(row, COL.DELIVERY_DATES_START + pair * 2));
-    const second = serialToDate(cell(row, COL.DELIVERY_DATES_START + pair * 2 + 1));
-    if (first && second && second !== first) return weekdayLabel(weekdayOf(second));
-  }
   const mentioned = weekdaysMentioned(text(row, COL.DAY));
-  return mentioned.length >= 2 ? weekdayLabel(mentioned[1]) : '';
+  const primary = mentioned[0] ?? -1;
+  const counts = new Map<number, number>();
+  let pairSecond: number | undefined;
+  for (let pair = 0; pair < DATE_PAIRS; pair++) {
+    const [first, second] = datePair(row, pair);
+    if (pairSecond === undefined && first && second && second !== first) pairSecond = weekdayOf(second);
+    for (const date of [first, second]) {
+      if (date) counts.set(weekdayOf(date), (counts.get(weekdayOf(date)) ?? 0) + 1);
+    }
+  }
+  const fromDates = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([weekday]) => weekday);
+  const other = counts.has(primary)
+    ? fromDates.find(weekday => weekday !== primary)
+    : pairSecond ?? mentioned.find(weekday => weekday !== primary);
+  return other === undefined ? '' : weekdayLabel(other);
 }
 
 export function importMaster(db: BusinessDb, workbookPath: string, options: { asOf?: string } = {}): ImportReport {
-  const asOf = options.asOf ?? new Date().toISOString().split('T')[0];
+  const asOf = options.asOf ?? todayIST();
   const workbook = XLSX.readFile(workbookPath, { sheets: ['MASTER'] });
   const sheet = workbook.Sheets['MASTER'];
   if (!sheet) throw new Error(`No MASTER tab in ${workbookPath}`);
@@ -120,12 +139,12 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     deliveries: 0,
     warnings: []
   };
+  // Capped so one bad sheet can't flood the report.
   const warn = (msg: string) => {
     if (report.warnings.length < 200) report.warnings.push(msg);
   };
 
-  // Group subscription rows by customer ID; collect one-time orders directly.
-  const byCustomer = new Map<string, { rows: MasterRow[]; hasCurrent: boolean; status: string }>();
+  const byCustomer = new Map<string, { rows: MasterRow[]; status: string }>();
   const oneTimeRows: MasterRow[] = [];
 
   for (const row of rows) {
@@ -136,25 +155,18 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
       oneTimeRows.push(row);
       continue;
     }
-    if (activeInfo.kind === 'SKIP') {
-      // Rows with a real subscriber ID but odd status still count; pure junk doesn't
-      if (!rawId) {
-        report.skippedRows++;
-        continue;
-      }
-    }
     if (!rawId) {
+      // A SKIP-status row without an ID is junk and dropped quietly.
       report.skippedRows++;
-      warn(`row ${row.rowNumber}: subscription row without usable ID (name="${text(row, COL.NAME)}")`);
+      if (activeInfo.kind !== 'SKIP') {
+        warn(`row ${row.rowNumber}: subscription row without usable ID (name="${text(row, COL.NAME)}")`);
+      }
       continue;
     }
 
-    const group = byCustomer.get(rawId) ?? { rows: [], hasCurrent: false, status: 'ACTIVE' };
+    const group = byCustomer.get(rawId) ?? { rows: [], status: 'ACTIVE' };
     group.rows.push(row);
-    if (activeInfo.isCurrent) {
-      group.hasCurrent = true;
-      group.status = activeInfo.status;
-    }
+    if (activeInfo.isCurrent) group.status = activeInfo.status;
     byCustomer.set(rawId, group);
     report.subscriptionRows++;
   }
@@ -177,18 +189,14 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     INSERT OR REPLACE INTO one_time_orders (id, customer_name, phone, address, zone, date, delivery_date, time_slot, amount, description, payment_status, remarks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
-  const wipe = db.transaction(() => {
+  const run = db.transaction(() => {
+    // Children before parents, for the foreign keys.
     for (const table of ['deliveries', 'cycles', 'restrictions', 'subscriptions', 'one_time_orders', 'customers']) {
       db.prepare(`DELETE FROM ${table}`).run();
     }
-  });
-
-  const run = db.transaction(() => {
-    wipe();
 
     for (const [customerId, group] of byCustomer) {
-      // Latest row (by renewal date, falling back to sheet order) defines
-      // current customer/subscription attributes.
+      // The newest row (by renewal date, then sheet order) supplies the current customer and subscription.
       const sorted = [...group.rows].sort((a, b) =>
         serialToDate(cell(a, COL.DATE)).localeCompare(serialToDate(cell(b, COL.DATE))) || a.rowNumber - b.rowNumber
       );
@@ -212,7 +220,9 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
 
       const { frequency } = frequencyFromRevenue(cell(latest, COL.PACK), cell(latest, COL.REVENUE));
       const packageName = text(latest, COL.TYPE);
-      const activeValue = String(cell(latest, COL.ACTIVE) ?? '').trim().toLowerCase();
+      const isCorporate = text(latest, COL.ACTIVE).toLowerCase() === 'corporate' || /corporate/i.test(packageName);
+      // Gift subscriptions carry G- IDs.
+      const isGift = customerId.startsWith('G');
       const subscriptionId = insertSubscription.run(
         customerId,
         packageName,
@@ -222,13 +232,13 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
         frequency === 'BIWEEKLY' ? secondWeekday(latest) : '',
         text(latest, COL.TIME_SLOT),
         group.status,
-        activeValue === 'corporate' || /corporate/i.test(packageName) ? 1 : 0,
-        customerId.startsWith('G') ? 1 : 0
+        isCorporate ? 1 : 0,
+        isGift ? 1 : 0
       ).lastInsertRowid as number;
       report.subscriptions++;
 
       for (const row of sorted) {
-        const { frequency: rowFreq, deliveriesPerCycle } = frequencyFromRevenue(cell(row, COL.PACK), cell(row, COL.REVENUE));
+        const { frequency: rowFrequency, deliveriesPerCycle } = frequencyFromRevenue(cell(row, COL.PACK), cell(row, COL.REVENUE));
         const cycleId = insertCycle.run(
           subscriptionId,
           serialToDate(cell(row, COL.DATE)),
@@ -244,22 +254,20 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
         ).lastInsertRowid as number;
         report.cycles++;
 
-        // 4 date-pairs. Weekly: pair = (planned, changed). Biweekly: pair =
-        // two separate deliveries (the week's 1st and 2nd visit).
+        // Weekly: each pair is (planned, changed). Biweekly: each date is its own
+        // delivery, the week's first and second visit.
         let seq = 1;
-        for (let pair = 0; pair < 4; pair++) {
-          const first = serialToDate(cell(row, COL.DELIVERY_DATES_START + pair * 2));
-          const second = serialToDate(cell(row, COL.DELIVERY_DATES_START + pair * 2 + 1));
-          if (rowFreq === 'BIWEEKLY') {
+        for (let pair = 0; pair < DATE_PAIRS; pair++) {
+          const [first, second] = datePair(row, pair);
+          if (rowFrequency === 'BIWEEKLY') {
             for (const date of [first, second]) {
               if (!date) continue;
               insertDelivery.run(cycleId, null, seq++, date, '', date < asOf ? 'DELIVERED' : 'PLANNED');
               report.deliveries++;
             }
-          } else {
-            if (!first && !second) continue;
+          } else if (first || second) {
             const effective = second || first;
-            insertDelivery.run(cycleId, null, seq++, first || second, second && first ? second : '', effective < asOf ? 'DELIVERED' : 'PLANNED');
+            insertDelivery.run(cycleId, null, seq++, first || second, first && second ? second : '', effective < asOf ? 'DELIVERED' : 'PLANNED');
             report.deliveries++;
           }
         }
@@ -268,19 +276,19 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
 
     for (const row of oneTimeRows) {
       const rawId = normalizeCustomerId(cell(row, COL.ID)) || `B-ROW${row.rowNumber}`;
-      const date = serialToDate(cell(row, COL.DATE));
-      // The Master's Date on a bouquet row is when it was ordered; the flowers
-      // go out the next day (91 of 100 rows in the owner's real sheets), unless
-      // a delivery date is filled in explicitly.
-      const scheduled = serialToDate(cell(row, COL.DELIVERY_DATES_START)) || serialToDate(cell(row, COL.DELIVERY_DATES_START + 1));
-      const deliveryDate = scheduled || (date ? addDays(date, 1) : '');
+      const orderDate = serialToDate(cell(row, COL.DATE));
+      // The Master's Date on a bouquet row is when it was ordered. The flowers
+      // usually go out the next day (91 of 100 rows in the owner's real sheets),
+      // unless a delivery date is filled in.
+      const [scheduledDate, scheduledAlt] = datePair(row, 0);
+      const deliveryDate = scheduledDate || scheduledAlt || (orderDate ? addDays(orderDate, 1) : '');
       insertOneTime.run(
         rawId,
         text(row, COL.NAME),
         normalizePhones(cell(row, COL.PHONE)),
         text(row, COL.ADDRESS),
         text(row, COL.ZONE),
-        date,
+        orderDate,
         deliveryDate,
         text(row, COL.TIME_SLOT),
         num(row, COL.PACK),

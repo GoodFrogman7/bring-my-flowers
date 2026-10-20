@@ -22,17 +22,14 @@ export async function rescheduleDelivery(
 
     const oldDate = order.date;
 
-    // Move the delivery to the new date and record the change
     await dataStore.updateOrderDate(order.order_id, newDate);
     await dataStore.updateOrderStatus(order.order_id, 'RESCHEDULED', `Rescheduled from ${oldDate} to ${newDate}`);
 
-    // Find and notify delivery boy
     const delivery = await dataStore.getDeliveryByOrderId(order.order_id);
     if (delivery) {
       await notifier.notifyReschedule(order, delivery, newDate);
     }
 
-    // Send confirmation to customer
     const confirmationDetails = `Your delivery has been rescheduled.
 Order ID: ${order.order_id}
 Items: ${order.items}

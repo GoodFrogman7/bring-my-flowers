@@ -106,20 +106,20 @@ Write-Step "Creating shortcuts"
 $launcher = Join-Path $ProjectRoot 'Launch-BMF.bat'
 $wsh = New-Object -ComObject WScript.Shell
 
+function New-LauncherShortcut([string]$LinkPath) {
+  $link = $wsh.CreateShortcut($LinkPath)
+  $link.TargetPath = $launcher
+  $link.WorkingDirectory = $ProjectRoot
+  $link.Description = 'Bring My Flowers owner dashboard'
+  $link.Save()
+}
+
 $desktop = [Environment]::GetFolderPath('Desktop')
-$desktopLink = $wsh.CreateShortcut((Join-Path $desktop 'Bring My Flowers.lnk'))
-$desktopLink.TargetPath = $launcher
-$desktopLink.WorkingDirectory = $ProjectRoot
-$desktopLink.Description = 'Bring My Flowers owner dashboard'
-$desktopLink.Save()
+New-LauncherShortcut (Join-Path $desktop 'Bring My Flowers.lnk')
 
 $startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
 New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
-$startLink = $wsh.CreateShortcut((Join-Path $startMenu 'Bring My Flowers.lnk'))
-$startLink.TargetPath = $launcher
-$startLink.WorkingDirectory = $ProjectRoot
-$startLink.Description = 'Bring My Flowers owner dashboard'
-$startLink.Save()
+New-LauncherShortcut (Join-Path $startMenu 'Bring My Flowers.lnk')
 Write-Host "Shortcuts created on Desktop and Start Menu."
 
 Write-ConsoleStatus @{

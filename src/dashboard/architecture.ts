@@ -1,6 +1,6 @@
 /**
- * Honest system architecture — screenshot at /architecture for LinkedIn.
- * Shows what business mode actually ships; prototype modes are labeled separately.
+ * Architecture page served at /architecture. Shows what business mode ships;
+ * prototype modes are labeled separately.
  */
 export const ARCHITECTURE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -20,10 +20,8 @@ export const ARCHITECTURE_HTML = `<!DOCTYPE html>
     --green: #3d9b72;
     --green-soft: rgba(61,155,114,0.15);
     --rose: #d4727f;
-    --rose-soft: rgba(212,114,127,0.12);
     --gold: #c9a56a;
     --gold-soft: rgba(201,165,106,0.12);
-    --blue: #6ba3c7;
     --serif: "Instrument Serif", Georgia, serif;
     --sans: "DM Sans", system-ui, sans-serif;
   }

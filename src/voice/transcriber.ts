@@ -1,11 +1,17 @@
 import fetch from 'node-fetch';
 import * as fs from 'fs';
 import * as path from 'path';
-import logger from '../utils/logger';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
+import logger from '../utils/logger';
 
-const execPromise = promisify(exec);
+const execFilePromise = promisify(execFile);
+
+export interface TranscriptionResult {
+  text: string;
+  language: string;
+  confidence: number;
+}
 
 export class VoiceTranscriber {
   private whisperModel: string;
@@ -18,10 +24,8 @@ export class VoiceTranscriber {
     try {
       const response = await fetch(recordingUrl);
       const buffer = await response.buffer();
-      
       fs.writeFileSync(outputPath, buffer);
       logger.info({ path: outputPath }, 'Recording downloaded');
-      
       return outputPath;
     } catch (error) {
       logger.error({ error, url: recordingUrl }, 'Failed to download recording');
@@ -29,29 +33,21 @@ export class VoiceTranscriber {
     }
   }
 
-  async transcribe(audioFilePath: string, language?: string): Promise<{
-    text: string;
-    language: string;
-    confidence: number;
-  }> {
+  // Failures do not throw: they return a canned message the caller can send as text.
+  async transcribe(audioFilePath: string, language?: string): Promise<TranscriptionResult> {
     try {
-      // Use Whisper CLI if installed, otherwise use API fallback
-      const command = language 
-        ? `whisper "${audioFilePath}" --model ${this.whisperModel} --language ${language} --output_format txt`
-        : `whisper "${audioFilePath}" --model ${this.whisperModel} --output_format txt`;
+      // argv, not a shell string: language and model must never be parsed by a shell.
+      const args = [audioFilePath, '--model', this.whisperModel, '--output_format', 'txt', '--output_dir', path.dirname(audioFilePath)];
+      if (language) args.push('--language', language);
+      await execFilePromise('whisper', args);
 
-      const { stdout, stderr } = await execPromise(command);
-      
-      // Read the generated transcript file
+      // --output_dir puts the transcript beside the audio file, with a .txt extension.
       const txtFile = audioFilePath.replace(/\.[^.]+$/, '.txt');
       const transcript = fs.readFileSync(txtFile, 'utf-8').trim();
-
-      // Clean up files
       fs.unlinkSync(audioFilePath);
       fs.unlinkSync(txtFile);
 
       logger.info({ transcript, language }, 'Audio transcribed');
-
       return {
         text: transcript,
         language: language || 'auto',
@@ -63,8 +59,7 @@ export class VoiceTranscriber {
     }
   }
 
-  private fallbackTranscription(): {text: string; language: string; confidence: number} {
-    // If Whisper is not available, return a default response
+  private fallbackTranscription(): TranscriptionResult {
     return {
       text: "Voice transcription temporarily unavailable. Please send a text message.",
       language: 'en',
@@ -72,26 +67,16 @@ export class VoiceTranscriber {
     };
   }
 
-  async transcribeFromUrl(recordingUrl: string, language?: string): Promise<{
-    text: string;
-    language: string;
-    confidence: number;
-  }> {
+  async transcribeFromUrl(recordingUrl: string, language?: string): Promise<TranscriptionResult> {
     const tempDir = path.join(process.cwd(), 'temp');
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
+    fs.mkdirSync(tempDir, { recursive: true });
 
     const tempFile = path.join(tempDir, `recording_${Date.now()}.wav`);
-    
     try {
       await this.downloadRecording(recordingUrl, tempFile);
       return await this.transcribe(tempFile, language);
     } catch (error) {
-      // Clean up on error
-      if (fs.existsSync(tempFile)) {
-        fs.unlinkSync(tempFile);
-      }
+      fs.rmSync(tempFile, { force: true });
       throw error;
     }
   }

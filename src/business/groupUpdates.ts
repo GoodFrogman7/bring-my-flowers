@@ -1,26 +1,24 @@
 import { BusinessDb } from './db';
 import { Instruction, isNewOrder, parseTargetDate } from './instructions';
-import { applyInstruction, appendRemark, CustomerRecord } from './actions';
+import { applyInstruction, CustomerRecord } from './actions';
+import { appendRemark } from './remarks';
 import { generateOneOffOrderId } from '../utils/ids';
 import { OllamaClient } from '../llm/ollama';
 import logger from '../utils/logger';
 
 /**
  * Ingestion for the staff-only "Updates" WhatsApp group. Messages there are
- * THIRD-PERSON staff shorthand ("Hold Neeraj Rathore is payment not
- * received"), not the first-person customer phrasing instructions.ts parses
- * — so this is a separate, purpose-built parser. It reuses the same
- * `Instruction`/`applyInstruction` pipeline for anything that resolves to a
- * known customer, and never invents a payment/cancellation action from
- * shorthand — those always land as a plain note, same philosophy as actions.ts.
+ * third-person staff shorthand ("Hold Neeraj Rathore is payment not received"),
+ * so this has its own parser rather than the first-person customer parser in
+ * instructions.ts. Messages that resolve to a known customer reuse the
+ * Instruction/applyInstruction pipeline. Shorthand never produces a payment or
+ * cancellation action: those land as a plain note.
  *
- * Every message is staged in `group_messages` the instant it arrives
- * (insertGroupMessage, called from the Baileys group handler) and only
- * classified/applied by the nightly job (processGroupMessages) — a same-day
- * summary, not a live system.
+ * Messages are staged on arrival (insertGroupMessage) and classified only by the
+ * nightly job (processGroupMessages), so the output is a same-day summary.
  */
 
-export type GroupClassification = 'NEW_ORDER' | 'CUSTOMER_UPDATE' | 'NOTE' | 'UNCLEAR';
+type GroupClassification = 'NEW_ORDER' | 'CUSTOMER_UPDATE' | 'NOTE' | 'UNCLEAR';
 
 export interface EscalatedItem {
   text: string;
@@ -37,7 +35,6 @@ export interface GroupProcessResult {
 
 interface GroupMessageRow {
   id: number;
-  participant: string;
   message_text: string;
   external_message_id: string;
   reply_to_external_id: string;
@@ -53,7 +50,7 @@ export interface GroupMessageMetadata {
   replyToExternalId?: string;
 }
 
-/** Stage a group message the instant it arrives. No parsing here — just durability. */
+/** Stage a message as it arrives. Nothing is parsed here. */
 export function insertGroupMessage(
   db: BusinessDb,
   participant: string,
@@ -75,33 +72,34 @@ export function insertGroupMessage(
   return result.lastInsertRowid as number;
 }
 
-/** Recipient mobile found in message text. WhatsApp mention IDs are excluded. */
-export function extractPhone(text: string): string | null {
-  const withoutMentions = text.replace(/@\d{10,}/g, '');
-  const lines = withoutMentions.split(/\r?\n/);
-  const labelled = /(?:ph(?:one)?|mob(?:ile)?|number|contact)\.?\s*(?:no\.?)?\s*[-:]?\s*(?:\+?91[\t -]*)?([6-9](?:[\t -]*\d){9})\b/i;
+const LABELLED_PHONE = /(?:ph(?:one)?|mob(?:ile)?|number|contact)\.?\s*(?:no\.?)?\s*[-:]?\s*(?:\+?91[\t -]*)?([6-9](?:[\t -]*\d){9})\b/i;
+const BARE_MOBILE = /(?:\+?91[\t -]*)?([6-9](?:[\t -]*\d){9})\b/;
+
+function firstPhoneIn(lines: string[], pattern: RegExp): string | null {
   for (const line of lines) {
-    const match = line.match(labelled);
-    if (match) return match[1].replace(/\D/g, '');
-  }
-  const mobile = /(?:\+?91[\t -]*)?([6-9](?:[\t -]*\d){9})\b/g;
-  for (const line of lines) {
-    const match = mobile.exec(line);
-    mobile.lastIndex = 0;
+    const match = line.match(pattern);
     if (match) return match[1].replace(/\D/g, '');
   }
   return null;
 }
 
+/** Recipient mobile found in message text. WhatsApp mention IDs are excluded. */
+export function extractPhone(text: string): string | null {
+  const lines = text.replace(/@\d{10,}/g, '').split(/\r?\n/);
+  // A labelled number on any line beats a bare number on an earlier line.
+  return firstPhoneIn(lines, LABELLED_PHONE) ?? firstPhoneIn(lines, BARE_MOBILE);
+}
+
+const ORDER_NAME_PATTERNS = [
+  /recipient'?s\s+name\s*[:\-]?\s*([^\n,]+)/i,
+  /need\s+to\s+send\s+to\s*(?:\r?\n\s*)?([^\n,+]+)/i,
+  /\bto\b\s*(?:\r?\n\s*)?([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2})(?=\s*(?:,|\+|\r?\n|$))/i,
+  /\bto\b\s+([A-Z][a-zA-Z.'-]+)\s+(?:heritage|office)\b/i
+];
+
 /** Best-effort recipient name from the formats staff use in Updates. */
 function extractOrderName(text: string): string {
-  const patterns = [
-    /recipient'?s\s+name\s*[:\-]?\s*([^\n,]+)/i,
-    /need\s+to\s+send\s+to\s*(?:\r?\n\s*)?([^\n,+]+)/i,
-    /\bto\b\s*(?:\r?\n\s*)?([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2})(?=\s*(?:,|\+|\r?\n|$))/i,
-    /\bto\b\s+([A-Z][a-zA-Z.'-]+)\s+(?:heritage|office)\b/i
-  ];
-  for (const pattern of patterns) {
+  for (const pattern of ORDER_NAME_PATTERNS) {
     const match = text.match(pattern);
     if (match) return match[1].trim();
   }
@@ -118,13 +116,14 @@ function extractTimeSlot(text: string): string {
   return '';
 }
 
+const AMOUNT_PATTERNS = [
+  /\bamount\s*[:\-]?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
+  /\b(?:paytm|gpay|google\s*pay|phonepe|upi)\s+(?:done|paid|sent)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
+  /\b(?:bouquet|basket|arrangement)\s*(?:of|for)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\s*\/?-\b/i
+];
+
 function extractAmount(text: string): number {
-  const patterns = [
-    /\bamount\s*[:\-]?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
-    /\b(?:paytm|gpay|google\s*pay|phonepe|upi)\s+(?:done|paid|sent)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
-    /\b(?:bouquet|basket|arrangement)\s*(?:of|for)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\s*\/?-\b/i
-  ];
-  for (const pattern of patterns) {
+  for (const pattern of AMOUNT_PATTERNS) {
     const match = text.match(pattern);
     if (match) return Number(match[1]);
   }
@@ -142,23 +141,25 @@ function extractPaymentStatus(text: string): OneOffPaymentStatus {
   return 'PENDING';
 }
 
+const ADDRESS_HINT = /\b(?:sector|sec[- ]?\d|road|estate|enclave|heights|tower|floor|office|gurugram|gurgaon|phase|palm|wellington|emaar|dlf|near)\b|(?:^|\s)[A-Z]?\d+[/-]\d+/i;
+
 function extractAddress(text: string): string {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const labelledIndex = lines.findIndex(line => /^address\s*[:\-]/i.test(line));
   if (labelledIndex >= 0) {
     const first = lines[labelledIndex].replace(/^address\s*[:\-]\s*/i, '');
-    const parts = [first, ...lines.slice(labelledIndex + 1)]
+    return [first, ...lines.slice(labelledIndex + 1)]
       .filter(Boolean)
-      .filter(line => !/^(?:message|today delivery|bouquet|amount|contact|ph(?:one)?|mob)/i.test(line));
-    return parts.slice(0, 3).join(', ');
+      .filter(line => !/^(?:message|today delivery|bouquet|amount|contact|ph(?:one)?|mob)/i.test(line))
+      .slice(0, 3)
+      .join(', ');
   }
-
-  const addressLike = /\b(?:sector|sec[- ]?\d|road|estate|enclave|heights|tower|floor|office|gurugram|gurgaon|phase|palm|wellington|emaar|dlf|near)\b|(?:^|\s)[A-Z]?\d+[/-]\d+/i;
-  const candidates = lines.filter(line =>
-    addressLike.test(line) &&
-    !/\b(?:flower|lil(?:y|ies)|rose|carnation|daisy|bouquet|basket|amount|paytm|gpay)\b/i.test(line)
-  );
-  return candidates.slice(0, 3).join(', ');
+  return lines
+    .filter(line =>
+      ADDRESS_HINT.test(line) &&
+      !/\b(?:flower|lil(?:y|ies)|rose|carnation|daisy|bouquet|basket|amount|paytm|gpay)\b/i.test(line))
+    .slice(0, 3)
+    .join(', ');
 }
 
 function hasProductDetails(text: string): boolean {
@@ -171,8 +172,7 @@ function looksLikeSubscriptionStart(text: string): boolean {
 }
 
 function looksLikeOneOffOrder(text: string): boolean {
-  const lower = text.toLowerCase();
-  return isNewOrder(lower) ||
+  return isNewOrder(text.toLowerCase()) ||
     (/\b(?:send|deliver)\b/i.test(text) && hasProductDetails(text)) ||
     (/\bfrom\b[\s\S]{0,80}\bto\b/i.test(text) && hasProductDetails(text));
 }
@@ -196,8 +196,6 @@ export function parseOneOffOrder(text: string, today: string): ParsedOneOffOrder
   const phone = extractPhone(text) ?? '';
   const address = extractAddress(text);
   const date = parseTargetDate(text.toLowerCase(), today) ?? '';
-  const timeSlot = extractTimeSlot(text);
-  const amount = extractAmount(text);
   const missing: string[] = [];
   if (!customerName) missing.push('recipient name');
   if (!phone) missing.push('recipient phone');
@@ -210,8 +208,8 @@ export function parseOneOffOrder(text: string, today: string): ParsedOneOffOrder
     address,
     zone: '',
     date,
-    timeSlot,
-    amount,
+    timeSlot: extractTimeSlot(text),
+    amount: extractAmount(text),
     description: text.trim(),
     paymentStatus: extractPaymentStatus(text),
     missing
@@ -226,9 +224,9 @@ const VERB_ACTIONS: Record<string, Instruction> = {
 
 /**
  * "Hold Neeraj Rathore is payment not received" → verb 'hold', name 'Neeraj
- * Rathore', rest. The verb is matched case-insensitively, but the name must
- * stay case-SENSITIVE — an `i` flag across the whole pattern would make
- * `[A-Z]` match lowercase words too, swallowing the rest of the sentence.
+ * Rathore', rest. The verb is case-insensitive but the name must stay
+ * case-sensitive: an `i` flag would let `[A-Z]` swallow the lowercase rest of
+ * the sentence.
  */
 export function matchVerbFirst(text: string): { verb: string; name: string; rest: string } | null {
   const verbMatch = text.match(/^(hold|skip|resume|restrict)\b\s+(.*)$/i);
@@ -266,27 +264,24 @@ type ProposedMutation =
   | { kind: 'APPLY_INSTRUCTION'; customer: CustomerRecord; instruction: Instruction }
   | { kind: 'APPEND_NOTE'; customerId: string; note: string };
 
+/** What processing a message would do. Decided first, written only by applyProposal. */
 interface ClassifyProposal extends Omit<ClassifyOutcome, 'actionTaken'> {
   mutation: ProposedMutation;
-  actionTaken?: string;
 }
 
-function proposeCustomerUpdate(
-  db: BusinessDb,
-  customer: CustomerRecord,
-  verb: string | null,
-  rest: string
-): ClassifyProposal {
+function proposeInstruction(customer: CustomerRecord, instruction: Instruction): ClassifyProposal {
+  return {
+    classification: 'CUSTOMER_UPDATE',
+    matchedCustomerId: customer.id,
+    matchedOrderId: null,
+    escalated: false,
+    mutation: { kind: 'APPLY_INSTRUCTION', customer, instruction }
+  };
+}
+
+function proposeCustomerUpdate(customer: CustomerRecord, verb: string | null, rest: string): ClassifyProposal {
   const instruction = verb ? VERB_ACTIONS[verb] : undefined;
-  if (instruction) {
-    return {
-      classification: 'CUSTOMER_UPDATE',
-      matchedCustomerId: customer.id,
-      matchedOrderId: null,
-      escalated: false,
-      mutation: { kind: 'APPLY_INSTRUCTION', customer, instruction }
-    };
-  }
+  if (instruction) return proposeInstruction(customer, instruction);
   const note = rest || 'Group update (no further detail)';
   return {
     classification: 'NOTE',
@@ -358,23 +353,18 @@ async function classifyMessage(
 
   const renewMatch = text.match(/^renew\s+((?:[A-Z][\w.]*\s*){1,4})$/i);
   if (renewMatch) {
-    const name = renewMatch[1].trim();
-    return uniqueCustomerProposal(db, name, customer => ({
-      classification: 'CUSTOMER_UPDATE',
-      matchedCustomerId: customer.id,
-      matchedOrderId: null,
-      escalated: false,
-      mutation: { kind: 'APPLY_INSTRUCTION', customer, instruction: { type: 'RENEW' } }
-    }));
+    return uniqueCustomerProposal(db, renewMatch[1].trim(), customer =>
+      proposeInstruction(customer, { type: 'RENEW' }));
   }
 
   const verbMatch = matchVerbFirst(text);
   const nameMatch = verbMatch ? null : matchNameFirst(text);
-  let name = verbMatch?.name || nameMatch?.name || '';
-  let verb: string | null = verbMatch?.verb ?? null;
-  let rest = verbMatch?.rest ?? nameMatch?.rest ?? '';
+  const name = verbMatch?.name || nameMatch?.name || '';
+  const verb = verbMatch?.verb ?? null;
+  const rest = verbMatch?.rest ?? nameMatch?.rest ?? '';
 
   if (!name && ollama) {
+    // The LLM may only suggest a name for a human to review; it never resolves a customer.
     try {
       const response = await ollama.generate(`Message: "${text}"\n\nExtract and return JSON only:`, LLM_PROMPT, { json: true });
       const parsed = JSON.parse(response.match(/\{[\s\S]*\}/)?.[0] ?? '{}') as { name?: string };
@@ -392,11 +382,11 @@ async function classifyMessage(
     return unclear('No deterministic customer, complete order, or recognizable action found');
   }
 
-  return uniqueCustomerProposal(db, name, customer => proposeCustomerUpdate(db, customer, verb, rest));
+  return uniqueCustomerProposal(db, name, customer => proposeCustomerUpdate(customer, verb, rest));
 }
 
 function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string): ClassifyOutcome {
-  let actionTaken = proposal.actionTaken ?? '';
+  let actionTaken = '';
   switch (proposal.mutation.kind) {
     case 'CREATE_ORDER': {
       const { id, order } = proposal.mutation;
@@ -405,7 +395,7 @@ function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string
           (id, customer_name, phone, address, zone, date, delivery_date, time_slot, amount, description, payment_status, remarks)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
       `).run(
-        id, order.customerName, order.phone, order.address, order.zone, order.date, order.date,
+        id, order.customerName, order.phone, order.address, order.zone, today, order.date,
         order.timeSlot, order.amount, order.description, order.paymentStatus
       );
       actionTaken = `One-off order ${id} created for ${order.date}`;
@@ -429,62 +419,98 @@ function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string
   return { ...proposal, actionTaken };
 }
 
-/** Process every unprocessed group message: classify, apply, audit, mark done. */
-export async function processGroupMessages(db: BusinessDb, today: string, ollama?: OllamaClient): Promise<GroupProcessResult> {
-  const pending = db.prepare(`
-    SELECT id, participant, message_text, external_message_id, reply_to_external_id
-    FROM group_messages WHERE processed_at IS NULL ORDER BY id
-  `).all() as GroupMessageRow[];
+interface WorkItem {
+  /** One thread of messages, in id order. The last one is the primary. */
+  rows: GroupMessageRow[];
+  text: string;
+  forceReviewReason?: string;
+}
 
-  const result: GroupProcessResult = { processed: 0, oneOffOrders: 0, customerUpdates: 0, notes: 0, escalated: [] };
-
+/**
+ * Groups pending messages into work items. A reply chain is classified as one
+ * message, quoting the thread it belongs to.
+ */
+function buildWorkItems(pending: GroupMessageRow[]): WorkItem[] {
   const byExternalId = new Map(
     pending.filter(row => row.external_message_id).map(row => [row.external_message_id, row])
   );
   const children = new Map<string, GroupMessageRow[]>();
   for (const row of pending) {
-    if (!row.reply_to_external_id || !byExternalId.has(row.reply_to_external_id)) continue;
-    const list = children.get(row.reply_to_external_id) ?? [];
-    list.push(row);
-    children.set(row.reply_to_external_id, list);
+    const parent = row.reply_to_external_id;
+    if (!parent || !byExternalId.has(parent)) continue;
+    const replies = children.get(parent) ?? [];
+    replies.push(row);
+    children.set(parent, replies);
   }
 
-  interface WorkItem {
-    rows: GroupMessageRow[];
-    text: string;
-    forceReviewReason?: string;
-  }
-  const work: WorkItem[] = [];
   const visited = new Set<number>();
-  const collectThread = (row: GroupMessageRow, collected: GroupMessageRow[]): void => {
+  const collectThread = (row: GroupMessageRow, thread: GroupMessageRow[]): void => {
     if (visited.has(row.id)) return;
     visited.add(row.id);
-    collected.push(row);
-    for (const child of children.get(row.external_message_id) ?? []) collectThread(child, collected);
+    thread.push(row);
+    for (const child of children.get(row.external_message_id) ?? []) collectThread(child, thread);
   };
+
+  const items: WorkItem[] = [];
+  // Roots are messages that do not reply to a pending message. A reply to an
+  // already-processed message is also a root, but it always goes to a human.
   for (const row of pending) {
-    if (visited.has(row.id)) continue;
     if (row.reply_to_external_id && byExternalId.has(row.reply_to_external_id)) continue;
-    const rows: GroupMessageRow[] = [];
-    collectThread(row, rows);
-    rows.sort((a, b) => a.id - b.id);
-    const referencesProcessedMessage = Boolean(
-      row.reply_to_external_id && !byExternalId.has(row.reply_to_external_id)
-    );
-    work.push({
-      rows,
-      text: rows.map(part => part.message_text).join('\n'),
-      forceReviewReason: referencesProcessedMessage
+    const thread: GroupMessageRow[] = [];
+    collectThread(row, thread);
+    thread.sort((a, b) => a.id - b.id);
+    items.push({
+      rows: thread,
+      text: thread.map(part => part.message_text).join('\n'),
+      forceReviewReason: row.reply_to_external_id
         ? 'Reply references an already-processed message — manual confirmation required'
         : undefined
     });
   }
-  // Defensive fallback for a malformed reply cycle.
+  // A reply cycle (A replies to B, B replies to A) never reaches a root. Process each row alone.
   for (const row of pending) {
-    if (!visited.has(row.id)) work.push({ rows: [row], text: row.message_text });
+    if (!visited.has(row.id)) items.push({ rows: [row], text: row.message_text });
   }
+  return items;
+}
 
-  for (const item of work) {
+const TRANSACTION_FAILED_OUTCOME: ClassifyOutcome = {
+  classification: 'UNCLEAR',
+  matchedCustomerId: null,
+  matchedOrderId: null,
+  actionTaken: '',
+  escalated: true,
+  escalationReason: 'Transaction failed — no changes applied'
+};
+
+/** Process every unprocessed group message: classify, apply, audit, mark done. */
+export async function processGroupMessages(db: BusinessDb, today: string, ollama?: OllamaClient): Promise<GroupProcessResult> {
+  const pending = db.prepare(`
+    SELECT id, message_text, external_message_id, reply_to_external_id
+    FROM group_messages WHERE processed_at IS NULL ORDER BY id
+  `).all() as GroupMessageRow[];
+
+  const insertLog = db.prepare(`
+    INSERT INTO group_update_log
+      (message_id, classification, matched_customer_id, matched_order_id, action_taken, escalated, escalation_reason, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const markProcessed = db.prepare(`UPDATE group_messages SET processed_at = ? WHERE id = ?`);
+  /** One audit row per message, each marked processed. Runs inside the caller's transaction. */
+  const audit = (rows: GroupMessageRow[], outcomeFor: (row: GroupMessageRow) => ClassifyOutcome): void => {
+    for (const row of rows) {
+      const outcome = outcomeFor(row);
+      insertLog.run(
+        row.id, outcome.classification, outcome.matchedCustomerId, outcome.matchedOrderId,
+        outcome.actionTaken, outcome.escalated ? 1 : 0, outcome.escalationReason ?? '', today
+      );
+      markProcessed.run(today, row.id);
+    }
+  };
+
+  const result: GroupProcessResult = { processed: 0, oneOffOrders: 0, customerUpdates: 0, notes: 0, escalated: [] };
+
+  for (const item of buildWorkItems(pending)) {
     const primary = item.rows[item.rows.length - 1];
     let proposal: ClassifyProposal;
     try {
@@ -498,50 +524,17 @@ export async function processGroupMessages(db: BusinessDb, today: string, ollama
 
     let outcome: ClassifyOutcome;
     try {
-      const commit = db.transaction(() => {
+      outcome = db.transaction(() => {
         const applied = applyProposal(db, proposal, today);
-        const insertLog = db.prepare(`
-          INSERT INTO group_update_log
-            (message_id, classification, matched_customer_id, matched_order_id, action_taken, escalated, escalation_reason, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        const markProcessed = db.prepare(`UPDATE group_messages SET processed_at = ? WHERE id = ?`);
-        for (const row of item.rows) {
-          const action = row.id === primary.id
-            ? applied.actionTaken
-            : `Merged into quoted thread ending at message ${primary.id}`;
-          insertLog.run(
-            row.id, applied.classification, applied.matchedCustomerId, applied.matchedOrderId,
-            action, applied.escalated ? 1 : 0, applied.escalationReason ?? '', today
-          );
-          markProcessed.run(today, row.id);
-        }
+        audit(item.rows, row => row.id === primary.id
+          ? applied
+          : { ...applied, actionTaken: `Merged into quoted thread ending at message ${primary.id}` });
         return applied;
-      });
-      outcome = commit();
+      })();
     } catch (error) {
       logger.error({ error, messageId: primary.id }, 'Group-update transaction failed');
-      outcome = {
-        classification: 'UNCLEAR',
-        matchedCustomerId: null,
-        matchedOrderId: null,
-        actionTaken: '',
-        escalated: true,
-        escalationReason: 'Transaction failed — no changes applied'
-      };
-      const recordFailure = db.transaction(() => {
-        const insertFailure = db.prepare(`
-          INSERT INTO group_update_log
-            (message_id, classification, matched_customer_id, matched_order_id, action_taken, escalated, escalation_reason, created_at)
-          VALUES (?, 'UNCLEAR', NULL, NULL, '', 1, ?, ?)
-        `);
-        const markProcessed = db.prepare(`UPDATE group_messages SET processed_at = ? WHERE id = ?`);
-        for (const row of item.rows) {
-          insertFailure.run(row.id, 'Transaction failed — no changes applied', today);
-          markProcessed.run(today, row.id);
-        }
-      });
-      recordFailure();
+      outcome = TRANSACTION_FAILED_OUTCOME;
+      db.transaction(() => audit(item.rows, () => TRANSACTION_FAILED_OUTCOME))();
     }
 
     result.processed += item.rows.length;
@@ -556,7 +549,9 @@ export async function processGroupMessages(db: BusinessDb, today: string, ollama
   return result;
 }
 
-/** Plain-text summary posted back to the group so staff can cross-verify against the Master sheet. */
+const MAX_LISTED_ESCALATIONS = 15;
+
+/** Plain-text summary posted back to the group so staff can cross-check against the Master sheet. */
 export function formatGroupSummary(result: GroupProcessResult, date: string): string {
   if (result.processed === 0) return `🌸 Updates check for ${date}: no new messages to process.`;
   const lines = [
@@ -565,10 +560,12 @@ export function formatGroupSummary(result: GroupProcessResult, date: string): st
   ];
   if (result.escalated.length > 0) {
     lines.push(`⚠️ ${result.escalated.length} need manual review:`);
-    for (const item of result.escalated.slice(0, 15)) {
+    for (const item of result.escalated.slice(0, MAX_LISTED_ESCALATIONS)) {
       lines.push(`• "${item.text}" — ${item.reason}`);
     }
-    if (result.escalated.length > 15) lines.push(`…and ${result.escalated.length - 15} more`);
+    if (result.escalated.length > MAX_LISTED_ESCALATIONS) {
+      lines.push(`…and ${result.escalated.length - MAX_LISTED_ESCALATIONS} more`);
+    }
   }
   return lines.join('\n');
 }

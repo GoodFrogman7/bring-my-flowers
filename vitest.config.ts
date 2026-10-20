@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
-    // Quiet the pino file/pretty transports during tests
+    // Keep pino output out of test runs
     env: { LOG_LEVEL: 'silent' },
     testTimeout: 15000
   }

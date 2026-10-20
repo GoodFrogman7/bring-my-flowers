@@ -1,35 +1,14 @@
-import logger from '../utils/logger';
-
-export type Language = 'en' | 'ar' | 'hi' | 'ur';
+export const LANGUAGES = ['en', 'ar', 'hi', 'ur'] as const;
+export type Language = (typeof LANGUAGES)[number];
 
 export class LanguageDetector {
   detectLanguage(text: string): Language {
-    // Check for Arabic script
-    if (/[\u0600-\u06FF]/.test(text)) {
-      // Differentiate between Arabic and Urdu
-      if (/[\u06A9\u06AF\u06BE\u06C1\u06C3]/.test(text)) {
-        return 'ur'; // Urdu-specific characters
-      }
-      return 'ar'; // Arabic
+    if (/[؀-ۿ]/.test(text)) {
+      // Letters Urdu uses but standard Arabic does not.
+      return /[کگھہۃ]/.test(text) ? 'ur' : 'ar';
     }
-    
-    // Check for Devanagari script (Hindi)
-    if (/[\u0900-\u097F]/.test(text)) {
-      return 'hi';
-    }
-    
-    // Default to English
+    if (/[ऀ-ॿ]/.test(text)) return 'hi';
     return 'en';
-  }
-
-  getLanguageName(lang: Language): string {
-    const names = {
-      en: 'English',
-      ar: 'العربية',
-      hi: 'हिन्दी',
-      ur: 'اردو'
-    };
-    return names[lang];
   }
 }
 
@@ -40,7 +19,7 @@ export const responses = {
     hi: "✅ आपका ऑर्डर #{orderId} कन्फर्म हो गया!\nकुल: ₹{amount}\nडिलीवरी: {date}",
     ur: "✅ آپ کا آرڈر #{orderId} تصدیق شدہ ہے!\nکل: ₹{amount}\nڈیلیوری: {date}"
   },
-  
+
   order_canceled: {
     en: "Your order #{orderId} has been canceled.\nRefund will be processed in 3-5 days.",
     ar: "تم إلغاء طلبك رقم #{orderId}.\nسيتم معالجة الاسترداد خلال 3-5 أيام.",

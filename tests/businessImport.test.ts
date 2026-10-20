@@ -113,14 +113,31 @@ describe('importMaster', () => {
 
     importMaster(db, file, { asOf: '2026-06-20' });
 
-    const deliveries = db.prepare(`SELECT planned_date, seq, status FROM deliveries ORDER BY seq`).all() as
-      Array<{ planned_date: string; seq: number; status: string }>;
+    const deliveries = db.prepare(`SELECT planned_date, status FROM deliveries ORDER BY seq`).all() as
+      Array<{ planned_date: string; status: string }>;
     expect(deliveries.map(d => d.planned_date)).toEqual(['2026-06-18', '2026-06-21', '2026-06-25', '2026-06-28']);
     expect(deliveries[0].status).toBe('DELIVERED'); // before asOf
     expect(deliveries[1].status).toBe('PLANNED');
     const sub = db.prepare('SELECT frequency, day2 FROM subscriptions').get() as { frequency: string; day2: string };
     expect(sub.frequency).toBe('BIWEEKLY');
     expect(sub.day2).toBe('Sunday'); // read off the pair's second visit (2026-06-21), not guessed as +3
+  });
+
+  it('takes the visit that is not the Day cell as the second weekday, whichever order the pair is in', () => {
+    const file = writeMaster([
+      masterRow({
+        [C.ACTIVE]: 'Active 1', [C.DATE]: serial('2026-07-10'), [C.ID]: '1978',
+        [C.NAME]: 'Tara', [C.PACK]: 4850, [C.REVENUE]: 606.25, [C.TYPE]: 'Grace',
+        [C.DAY]: 'Thursday', [C.PAY_STATUS]: 'Completed',
+        [C.DEL]: serial('2026-07-12'), [C.DEL + 1]: serial('2026-07-16'),
+        [C.DEL + 2]: serial('2026-07-19'), [C.DEL + 3]: serial('2026-07-23')
+      })
+    ]);
+
+    importMaster(db, file, { asOf: '2026-07-20' });
+
+    const sub = db.prepare('SELECT frequency, day, day2 FROM subscriptions').get() as { frequency: string; day: string; day2: string };
+    expect(sub).toEqual({ frequency: 'BIWEEKLY', day: 'Thursday', day2: 'Sunday' });
   });
 
   it('falls back to the second weekday named in the Day cell when biweekly pairs are empty', () => {
@@ -211,7 +228,7 @@ describe('feedback import + delivery sheet', () => {
     return file;
   }
 
-  it('imports daily tabs into delivery_log and surfaces last-5 in the del sheet', () => {
+  it('imports daily feedback tabs and surfaces the last 5 flowers on the delivery sheet', () => {
     seedSubscriber('3353', '2026-07-06');
     const feedback = writeFeedback({
       '29-06-26': [
@@ -255,7 +272,7 @@ describe('feedback import + delivery sheet', () => {
     const row = grid[1];
     expect(row[0]).toBe('3353');
     expect(row[11]).toBe('Gerbera');        // Flower Restriction
-    expect(row[19]).toBe('');               // Flower 1 left for manual/Phase C assignment
+    expect(row[19]).toBe('');               // Flower 1 is left for manual assignment
   });
 
   it('includes one-time orders due that day', () => {

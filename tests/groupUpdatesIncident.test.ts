@@ -102,6 +102,7 @@ describe('July 14 Updates incident regression', () => {
       expect.objectContaining({ customer_name: 'Saif Khan', phone: '9892055569', date: INCIDENT_DATE }),
       expect.objectContaining({ customer_name: 'Nimisha', phone: '9829636216', date: INCIDENT_DATE, amount: 700 })
     ]));
+    // The @mention ID and the phone on a subscription-start line must not become order phones
     expect(orders.some(order => order.phone === '7957311493')).toBe(false);
     expect(orders.some(order => order.phone === '9910022591')).toBe(false);
   });

@@ -1,10 +1,9 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
 import crypto from 'crypto';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import { createServer } from '../src/server';
 import { RazorpayClient } from '../src/payment/razorpayClient';
-import { MessageHandler } from '../src/handlers/messageHandler';
 import { CalendarManager } from '../src/calendar/calendarManager';
 import { InMemoryDataStore, FakeSender, order, rose } from './helpers';
 
@@ -18,20 +17,19 @@ let server: Server;
 let baseUrl: string;
 let store: InMemoryDataStore;
 let sender: FakeSender;
-let calendar: { createDeliveryEvent: ReturnType<typeof vi.fn> };
-let handleMessage: ReturnType<typeof vi.fn>;
+let calendar: { createDeliveryEvent: Mock<() => Promise<void>> };
+let handleMessage: Mock<(from: string, message: string) => Promise<void>>;
 
 beforeEach(async () => {
   store = new InMemoryDataStore();
   sender = new FakeSender();
   calendar = { createDeliveryEvent: vi.fn(async () => {}) };
-  handleMessage = vi.fn(async () => {});
+  handleMessage = vi.fn<(from: string, message: string) => Promise<void>>(async () => {});
 
   const razorpayClient = new RazorpayClient('rzp_test_key', 'test_key_secret', WEBHOOK_SECRET);
 
   server = createServer({
-    messageHandler: { handleMessage } as unknown as MessageHandler,
-    voice: undefined,
+    messageHandler: { handleMessage },
     payment: {
       razorpayClient,
       dataStore: store,

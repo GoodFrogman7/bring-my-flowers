@@ -1,5 +1,5 @@
 /**
- * Preview the daily payment/renewal messages (the run Pooja does by hand).
+ * Preview the daily payment and renewal messages (the run currently done by hand).
  *
  *   npx ts-node scripts/payment-run.ts [YYYY-MM-DD] [db-path]
  *
@@ -19,8 +19,7 @@ const messages = buildPaymentMessages(db, date);
 
 console.log(`\n=== Payment messages for deliveries of ${date} (${messages.length}) ===\n`);
 for (const msg of messages) {
-  const flag = msg.kind === 'PAYMENT_DUE' ? '🔴' : msg.kind === 'CYCLE_COMPLETE' ? '🔁' : '🟢';
-  console.log(`${flag} #${msg.customerId} ${msg.name} → ${msg.phone}`);
+  console.log(`#${msg.customerId} ${msg.name} → ${msg.phone} [${msg.kind}]`);
   console.log(`   ${msg.message}\n`);
 }
 
@@ -28,6 +27,6 @@ const renewals = renewalsDue(db);
 if (renewals.length > 0) {
   console.log(`=== ${renewals.length} renewals waiting (last 21 days) ===`);
   for (const renewal of renewals.slice(0, 30)) {
-    console.log(`🔁 #${renewal.customerId} ${renewal.name} — ${renewal.packageName} ₹${renewal.packAmount} — last delivery ${renewal.lastDelivery} (${renewal.daysSince}d ago)`);
+    console.log(`#${renewal.customerId} ${renewal.name} — ${renewal.packageName} ₹${renewal.packAmount} — last delivery ${renewal.lastDelivery} (${renewal.daysSince}d ago)`);
   }
 }

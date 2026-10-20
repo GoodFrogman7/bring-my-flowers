@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import * as os from 'os';
+import * as path from 'path';
 import * as fs from 'fs';
 import { openDb, BusinessDb } from '../src/business/db';
 import {
@@ -10,7 +12,10 @@ import {
 } from '../src/business/groupUpdates';
 import { dueRows } from '../src/business/delSheet';
 import { GroupUpdatesScheduler, ownerSheetDmEnabled, groupSheetSendEnabled } from '../src/scheduler/groupUpdates';
-import { MessageSender } from '../src/bot/messageSender';
+import { FakeSender } from './helpers';
+
+const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
+const OWNER_DM = '+919717173327';
 
 const TODAY = '2026-07-06'; // Monday
 const TOMORROW = '2026-07-07';
@@ -31,9 +36,21 @@ function seedCustomers() {
   db.prepare(`INSERT INTO customers (id, name, phones, address, zone) VALUES ('103', 'Priya Verma', '9000000002', 'A-2', 'Zone A')`).run();
 }
 
+function statusOf(customerId: string): string {
+  return (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = ?`).get(customerId) as { status: string }).status;
+}
+
+function count(sql: string): number {
+  return (db.prepare(sql).get() as { n: number }).n;
+}
+
 beforeEach(() => {
   db = openDb(':memory:');
   seedCustomers();
+});
+
+afterAll(() => {
+  fs.rmSync(SHEET_DIR, { recursive: true, force: true });
 });
 
 describe('processGroupMessages', () => {
@@ -76,13 +93,13 @@ Do not ask for payment`;
     expect(result.oneOffOrders).toBe(1);
     expect(result.escalated).toEqual([]);
 
-    const order = db.prepare(`SELECT * FROM one_time_orders`).get() as { id: string; customer_name: string; phone: string; date: string };
+    const order = db.prepare(`SELECT * FROM one_time_orders`).get() as { id: string; customer_name: string; phone: string; date: string; delivery_date: string };
     expect(order.id).toMatch(/^GU-/);
     expect(order.customer_name).toBe('Chandrima');
     expect(order.phone).toBe('9888877766');
-    expect(order.date).toBe(TOMORROW);
+    expect(order.date).toBe(TODAY);
+    expect(order.delivery_date).toBe(TOMORROW);
 
-    // Shows up on tomorrow's delivery sheet with zero delSheet.ts changes
     const rows = dueRows(db, TOMORROW);
     expect(rows.some(r => r.name === 'Chandrima')).toBe(true);
   });
@@ -99,8 +116,8 @@ Do not ask for payment`;
     const second = await processGroupMessages(db, TODAY);
 
     expect(second.processed).toBe(0);
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM one_time_orders`).get() as { n: number }).n).toBe(1);
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM group_update_log`).get() as { n: number }).n).toBe(1);
+    expect(count(`SELECT COUNT(*) AS n FROM one_time_orders`)).toBe(1);
+    expect(count(`SELECT COUNT(*) AS n FROM group_update_log`)).toBe(1);
   });
 
   it('rolls back a failed action and records it for review', async () => {
@@ -121,7 +138,7 @@ Do not ask for payment`;
     const result = await processGroupMessages(db, TODAY);
 
     expect(result.escalated[0].reason).toMatch(/transaction failed/i);
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM one_time_orders`).get() as { n: number }).n).toBe(0);
+    expect(count(`SELECT COUNT(*) AS n FROM one_time_orders`)).toBe(0);
     expect((db.prepare(`SELECT processed_at FROM group_messages`).get() as { processed_at: string }).processed_at).toBe(TODAY);
     expect((db.prepare(`SELECT classification FROM group_update_log`).get() as { classification: string }).classification).toBe('UNCLEAR');
   });
@@ -132,8 +149,7 @@ Do not ask for payment`;
 
     expect(result.customerUpdates).toBe(1);
     expect(result.escalated).toEqual([]);
-    const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '100'`).get() as { status: string }).status;
-    expect(status).toBe('HOLD');
+    expect(statusOf('100')).toBe('HOLD');
 
     const log = db.prepare(`SELECT * FROM group_update_log`).get() as { classification: string; matched_customer_id: string };
     expect(log.classification).toBe('CUSTOMER_UPDATE');
@@ -160,7 +176,7 @@ Do not ask for payment`;
 
     expect(result.oneOffOrders).toBe(0);
     expect(result.escalated[0].reason).toMatch(/subscription/i);
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM one_time_orders`).get() as { n: number }).n).toBe(0);
+    expect(count(`SELECT COUNT(*) AS n FROM one_time_orders`)).toBe(0);
   });
 
   it('merges explicitly quoted pending messages once', async () => {
@@ -186,7 +202,7 @@ Do not ask for payment`;
     expect(result.oneOffOrders).toBe(1);
     expect(order.time_slot).toBe('Before 2:30');
     expect(order.amount).toBe(700);
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM group_update_log`).get() as { n: number }).n).toBe(2);
+    expect(count(`SELECT COUNT(*) AS n FROM group_update_log`)).toBe(2);
   });
 
   it('appends a note without mutating schedule for non-action staff shorthand', async () => {
@@ -194,8 +210,7 @@ Do not ask for payment`;
     const result = await processGroupMessages(db, TODAY);
 
     expect(result.notes).toBe(1);
-    const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '101'`).get() as { status: string }).status;
-    expect(status).toBe('ACTIVE'); // untouched
+    expect(statusOf('101')).toBe('ACTIVE');
     const remarks = (db.prepare(`SELECT remarks FROM customers WHERE id = '101'`).get() as { remarks: string }).remarks;
     expect(remarks).toContain('ensure collection');
   });
@@ -206,7 +221,6 @@ Do not ask for payment`;
 
     expect(result.escalated).toHaveLength(1);
     expect(result.escalated[0].reason).toMatch(/ambiguous/i);
-    // Neither Priya's subscription was touched
     expect((db.prepare(`SELECT status FROM subscriptions WHERE customer_id IN ('102','103')`).all() as Array<{ status: string }>)
       .every(s => s.status === 'ACTIVE')).toBe(true);
   });
@@ -226,103 +240,89 @@ Do not ask for payment`;
     const second = await processGroupMessages(db, TODAY);
     expect(second.processed).toBe(0);
 
-    // Only one audit row and one HOLD application, not two
-    const logCount = (db.prepare(`SELECT COUNT(*) AS n FROM group_update_log`).get() as { n: number }).n;
-    expect(logCount).toBe(1);
+    // one audit row, not two
+    expect(count(`SELECT COUNT(*) AS n FROM group_update_log`)).toBe(1);
   });
 });
 
 describe('GroupUpdatesScheduler.runOnce', () => {
-  it('defaults: group sheet on, owner DM off', () => {
-    const env = { ...process.env };
-    delete env.OWNER_SHEET_DM;
-    delete env.GROUP_SHEET_SEND;
-    expect(ownerSheetDmEnabled(env)).toBe(false);
-    expect(groupSheetSendEnabled(env)).toBe(true);
+  beforeEach(() => {
+    vi.stubEnv('OWNER_SHEET_DM', undefined);
+    vi.stubEnv('GROUP_SHEET_SEND', undefined);
+    vi.stubEnv('GROUP_NIGHTLY_SUMMARY', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('defaults: group sheet paused, owner DM off', () => {
+    expect(ownerSheetDmEnabled({})).toBe(false);
+    expect(groupSheetSendEnabled({})).toBe(false);
+    expect(groupSheetSendEnabled({ GROUP_SHEET_SEND: '1' })).toBe(false);
+  });
+
+  it('defaults to sending the group sheet once the pause is lifted', () => {
+    expect(groupSheetSendEnabled({}, false)).toBe(true);
+    expect(groupSheetSendEnabled({ GROUP_SHEET_SEND: '0' }, false)).toBe(false);
+  });
+
+  it('never posts the sheet to the group while sheets are paused, even with GROUP_SHEET_SEND=1', async () => {
+    vi.stubEnv('GROUP_SHEET_SEND', '1');
+    const sender = new FakeSender();
+
+    const scheduler = new GroupUpdatesScheduler({
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY
+    });
+    const result = await scheduler.runOnce();
+
+    expect(sender.documents).toHaveLength(0);
+    expect(sender.sent).toHaveLength(0);
+    expect(fs.existsSync(result.sheetPath)).toBe(true);
   });
 
   it('posts sheet to the Updates group by default but never DMs the owner', async () => {
-    const prevDm = process.env.OWNER_SHEET_DM;
-    const prevGroup = process.env.GROUP_SHEET_SEND;
-    const prevSummary = process.env.GROUP_NIGHTLY_SUMMARY;
-    delete process.env.OWNER_SHEET_DM;
-    delete process.env.GROUP_SHEET_SEND;
-    delete process.env.GROUP_NIGHTLY_SUMMARY;
-
-    const sent: Array<{ to: string; message: string }> = [];
-    const docs: Array<{ to: string; filePath: string }> = [];
-    const sender: MessageSender = {
-      async sendMessage(to, message) { sent.push({ to, message }); return true; },
-      async sendMessageToMultiple() { /* not used */ },
-      isConnected: () => true,
-      async sendDocument(to, filePath) { docs.push({ to, filePath }); return true; }
-    };
     insertGroupMessage(db, '919999999999', 'Hold Neeraj Rathore payment not received', '2026-07-06T10:00:00.000Z');
+    const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', ownerDm: ['+919717173327'],
-      delSheetDir: './data', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
-    const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '100'`).get() as { status: string }).status;
-    expect(status).toBe('HOLD');
-
-    expect(sent).toHaveLength(0);
-    expect(docs.filter(d => d.to === 'g@g.us')).toHaveLength(1);
-    expect(docs.filter(d => d.to === '+919717173327')).toHaveLength(0);
-    expect(fs.existsSync(`./data/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
-
-    if (prevDm === undefined) delete process.env.OWNER_SHEET_DM; else process.env.OWNER_SHEET_DM = prevDm;
-    if (prevGroup === undefined) delete process.env.GROUP_SHEET_SEND; else process.env.GROUP_SHEET_SEND = prevGroup;
-    if (prevSummary === undefined) delete process.env.GROUP_NIGHTLY_SUMMARY; else process.env.GROUP_NIGHTLY_SUMMARY = prevSummary;
+    expect(statusOf('100')).toBe('HOLD');
+    expect(sender.sent).toHaveLength(0);
+    expect(sender.documents.filter(d => d.to === 'g@g.us')).toHaveLength(1);
+    expect(sender.documents.filter(d => d.to === OWNER_DM)).toHaveLength(0);
+    expect(fs.existsSync(`${SHEET_DIR}/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
   });
 
   it('skips the group sheet when GROUP_SHEET_SEND=0', async () => {
-    const prevGroup = process.env.GROUP_SHEET_SEND;
-    process.env.GROUP_SHEET_SEND = '0';
-    const docs: Array<{ to: string; filePath: string }> = [];
-    const sender: MessageSender = {
-      async sendMessage() { return true; },
-      async sendMessageToMultiple() { /* not used */ },
-      isConnected: () => true,
-      async sendDocument(to, filePath) { docs.push({ to, filePath }); return true; }
-    };
+    vi.stubEnv('GROUP_SHEET_SEND', '0');
+    const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: './data', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
-    expect(docs).toHaveLength(0);
-
-    if (prevGroup === undefined) delete process.env.GROUP_SHEET_SEND; else process.env.GROUP_SHEET_SEND = prevGroup;
+    expect(sender.documents).toHaveLength(0);
   });
 
   it('can still DM the sheet when OWNER_SHEET_DM=1 and GROUP_SHEET_SEND=1', async () => {
-    const prevDm = process.env.OWNER_SHEET_DM;
-    const prevGroup = process.env.GROUP_SHEET_SEND;
-    process.env.OWNER_SHEET_DM = '1';
-    process.env.GROUP_SHEET_SEND = '1';
-    const docs: Array<{ to: string; filePath: string }> = [];
-    const sender: MessageSender = {
-      async sendMessage() { return true; },
-      async sendMessageToMultiple() { /* not used */ },
-      isConnected: () => true,
-      async sendDocument(to, filePath) { docs.push({ to, filePath }); return true; }
-    };
+    vi.stubEnv('OWNER_SHEET_DM', '1');
+    vi.stubEnv('GROUP_SHEET_SEND', '1');
+    const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', ownerDm: ['+919717173327'],
-      delSheetDir: './data', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
-    expect(docs.filter(d => d.to === 'g@g.us')).toHaveLength(1);
-    expect(docs.filter(d => d.to === '+919717173327')).toHaveLength(1);
-
-    if (prevDm === undefined) delete process.env.OWNER_SHEET_DM; else process.env.OWNER_SHEET_DM = prevDm;
-    if (prevGroup === undefined) delete process.env.GROUP_SHEET_SEND; else process.env.GROUP_SHEET_SEND = prevGroup;
+    expect(sender.documents.filter(d => d.to === 'g@g.us')).toHaveLength(1);
+    expect(sender.documents.filter(d => d.to === OWNER_DM)).toHaveLength(1);
   });
 });
 

@@ -9,7 +9,6 @@ export function loadConfig(): Config {
   const configPath = path.join(process.cwd(), 'config', 'settings.json');
   const config: Config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
-  // Override with environment variables if present
   if (process.env.OLLAMA_ENDPOINT) {
     config.ollama.endpoint = process.env.OLLAMA_ENDPOINT;
   }
@@ -52,3 +51,7 @@ export function ensureDirectories(config: Config): void {
   }
 }
 
+/** True for 1/true/yes (case-insensitive); anything else, including unset, is false. */
+export function envFlag(value: string | undefined): boolean {
+  return ['1', 'true', 'yes'].includes((value ?? '').trim().toLowerCase());
+}
