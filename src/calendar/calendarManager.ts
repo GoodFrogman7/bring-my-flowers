@@ -29,7 +29,7 @@ export class CalendarManager {
         calendarId: this.calendarId,
         resource: {
           summary: `🌸 Delivery: ${order.customer_name}`,
-          description: `Order ID: ${order.order_id}\n\nItems: ${order.items}\nQuantity: ${order.quantity}\nAmount: ₹${order.total_amount}\n\nCustomer Phone: ${order.customer_phone}\nDelivery Boy: ${delivery.delivery_boy || 'TBD'}\n\nNotes: ${order.notes || 'None'}`,
+          description: `Order ID: ${order.order_id}\n\nItems: ${order.items}\nQuantity: ${order.quantity}\nAmount: ₹${order.amount}\n\nCustomer Phone: ${order.customer_phone}\nDelivery Boy: ${delivery.delivery_boy || 'TBD'}\n\nNotes: ${order.notes || 'None'}`,
           ...timeSlot(start, end),
           colorId: '10', // green
           reminders: {

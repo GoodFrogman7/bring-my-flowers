@@ -1,11 +1,11 @@
 import fetch from 'node-fetch';
 import * as fs from 'fs';
 import * as path from 'path';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import logger from '../utils/logger';
 
-const execPromise = promisify(exec);
+const execFilePromise = promisify(execFile);
 
 export interface TranscriptionResult {
   text: string;
@@ -36,10 +36,12 @@ export class VoiceTranscriber {
   // Failures do not throw: they return a canned message the caller can send as text.
   async transcribe(audioFilePath: string, language?: string): Promise<TranscriptionResult> {
     try {
-      const languageFlag = language ? ` --language ${language}` : '';
-      await execPromise(`whisper "${audioFilePath}" --model ${this.whisperModel}${languageFlag} --output_format txt`);
+      // argv, not a shell string: language and model must never be parsed by a shell.
+      const args = [audioFilePath, '--model', this.whisperModel, '--output_format', 'txt', '--output_dir', path.dirname(audioFilePath)];
+      if (language) args.push('--language', language);
+      await execFilePromise('whisper', args);
 
-      // Whisper writes the transcript beside the audio file, with a .txt extension.
+      // --output_dir puts the transcript beside the audio file, with a .txt extension.
       const txtFile = audioFilePath.replace(/\.[^.]+$/, '.txt');
       const transcript = fs.readFileSync(txtFile, 'utf-8').trim();
       fs.unlinkSync(audioFilePath);
