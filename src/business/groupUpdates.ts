@@ -395,7 +395,7 @@ function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string
           (id, customer_name, phone, address, zone, date, delivery_date, time_slot, amount, description, payment_status, remarks)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
       `).run(
-        id, order.customerName, order.phone, order.address, order.zone, order.date, order.date,
+        id, order.customerName, order.phone, order.address, order.zone, today, order.date,
         order.timeSlot, order.amount, order.description, order.paymentStatus
       );
       actionTaken = `One-off order ${id} created for ${order.date}`;

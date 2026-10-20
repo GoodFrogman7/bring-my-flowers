@@ -16,8 +16,9 @@ import logger from '../utils/logger';
 /**
  * No sheet goes to the WhatsApp group, nightly or on request, until generated
  * sheets match the team's own sheets on at least 95% of rows (measured with
- * scripts/compare-del-sheets.ts). This overrides GROUP_SHEET_SEND in .env on
- * purpose. To resume, set it to false in code and redeploy.
+ * scripts/replay-accuracy.ts; see docs/ACCURACY.md). This overrides
+ * GROUP_SHEET_SEND in .env on purpose. To resume, set it to false in code and
+ * redeploy.
  */
 export const GROUP_SHEETS_PAUSED = true;
 
@@ -127,6 +128,9 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     SELECT id, customer_name, phone, address, zone, time_slot, amount, description, remarks, payment_status
     FROM one_time_orders
     WHERE COALESCE(NULLIF(delivery_date, ''), date) = ?
+      -- Booked and delivered the same day: it goes out ad hoc, never via the
+      -- sheet made the evening before (137 of 138 such Master rows, Jul–Aug).
+      AND (delivery_date = '' OR delivery_date <> date)
     ORDER BY zone, customer_name
   `).all(date) as OneTimeDue[];
 

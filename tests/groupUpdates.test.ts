@@ -93,11 +93,12 @@ Do not ask for payment`;
     expect(result.oneOffOrders).toBe(1);
     expect(result.escalated).toEqual([]);
 
-    const order = db.prepare(`SELECT * FROM one_time_orders`).get() as { id: string; customer_name: string; phone: string; date: string };
+    const order = db.prepare(`SELECT * FROM one_time_orders`).get() as { id: string; customer_name: string; phone: string; date: string; delivery_date: string };
     expect(order.id).toMatch(/^GU-/);
     expect(order.customer_name).toBe('Chandrima');
     expect(order.phone).toBe('9888877766');
-    expect(order.date).toBe(TOMORROW);
+    expect(order.date).toBe(TODAY);
+    expect(order.delivery_date).toBe(TOMORROW);
 
     const rows = dueRows(db, TOMORROW);
     expect(rows.some(r => r.name === 'Chandrima')).toBe(true);

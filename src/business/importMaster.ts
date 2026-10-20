@@ -93,17 +93,30 @@ function datePair(row: MasterRow, pair: number): [string, string] {
 }
 
 /**
- * A biweekly customer's second visit weekday. The Master has no column for it,
- * so read it from the first date pair holding both visits, falling back to the
- * second weekday named in the Day cell ("Thursday n Sunday").
+ * A biweekly customer's other visit weekday. The Master has no column for it.
+ * Each date pair holds a week's two visits in either order, and the Day cell
+ * names one of them, so the answer is the visit weekday that isn't the Day
+ * cell's. If the Day cell matches neither (it went stale), use the first pair's
+ * second visit; with no dates, the other weekday named in the Day cell
+ * ("Thursday n Sunday").
  */
 function secondWeekday(row: MasterRow): string {
+  const mentioned = weekdaysMentioned(text(row, COL.DAY));
+  const primary = mentioned[0] ?? -1;
+  const counts = new Map<number, number>();
+  let pairSecond: number | undefined;
   for (let pair = 0; pair < DATE_PAIRS; pair++) {
     const [first, second] = datePair(row, pair);
-    if (first && second && second !== first) return weekdayLabel(weekdayOf(second));
+    if (pairSecond === undefined && first && second && second !== first) pairSecond = weekdayOf(second);
+    for (const date of [first, second]) {
+      if (date) counts.set(weekdayOf(date), (counts.get(weekdayOf(date)) ?? 0) + 1);
+    }
   }
-  const mentioned = weekdaysMentioned(text(row, COL.DAY));
-  return mentioned.length >= 2 ? weekdayLabel(mentioned[1]) : '';
+  const fromDates = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([weekday]) => weekday);
+  const other = counts.has(primary)
+    ? fromDates.find(weekday => weekday !== primary)
+    : pairSecond ?? mentioned.find(weekday => weekday !== primary);
+  return other === undefined ? '' : weekdayLabel(other);
 }
 
 export function importMaster(db: BusinessDb, workbookPath: string, options: { asOf?: string } = {}): ImportReport {

@@ -205,7 +205,30 @@ export function openDb(filePath: string): Database.Database {
       // Already applied (SQLite has no ADD COLUMN IF NOT EXISTS).
     }
   }
+  runVersionedMigrations(db);
   return db;
+}
+
+/**
+ * Data migrations that must run exactly once, tracked in PRAGMA user_version.
+ * Index i brings the database to version i + 1.
+ */
+const VERSIONED_MIGRATIONS = [
+  // Group-posted orders used to store the delivery date as the booking date.
+  // They were always posted ahead of the day, so book them the day before;
+  // otherwise the same-day rule in dueRows() would drop them from the sheet.
+  `UPDATE one_time_orders SET date = date(delivery_date, '-1 day')
+   WHERE id LIKE 'GU-%' AND delivery_date <> '' AND date = delivery_date`
+];
+
+function runVersionedMigrations(db: Database.Database): void {
+  const version = db.pragma('user_version', { simple: true }) as number;
+  for (let i = version; i < VERSIONED_MIGRATIONS.length; i++) {
+    db.transaction(() => {
+      db.exec(VERSIONED_MIGRATIONS[i]);
+      db.pragma(`user_version = ${i + 1}`);
+    })();
+  }
 }
 
 export type BusinessDb = Database.Database;

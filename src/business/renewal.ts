@@ -1,5 +1,5 @@
 import { BusinessDb } from './db';
-import { addDays, cycleDates, daysBetween, nextWeekdayAfter, weekdayIndex, weekdayOf } from './dates';
+import { addDays, cycleDates, daysBetween, weekdayIndex, weekdayLabel, weekdayOf } from './dates';
 import { appendRemark } from './remarks';
 import logger from '../utils/logger';
 
@@ -59,13 +59,12 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
     WHERE cy.subscription_id = ?
   `).get(subscription.id) as { last_date: string | null }).last_date;
 
-  // Day cells like "Thursday n Sunday" don't parse, so fall back to the cadence actually delivered.
-  let fixedDay = weekdayIndex(subscription.day);
-  if (fixedDay < 0 && lastDelivery) fixedDay = weekdayOf(lastDelivery);
-
-  let firstDate = fixedDay >= 0 ? nextWeekdayAfter(lastDelivery ?? today, fixedDay) : addDays(today, 1);
-  // Today's sheet has already gone out, so never plan today or earlier.
-  while (firstDate <= today) firstDate = addDays(firstDate, 7);
+  const weekdays = deliveryWeekdays(db, subscription, biweekly ? 2 : 1);
+  // Continue from the last delivery, but today's sheet has already gone out, so never plan today or earlier.
+  const after = lastDelivery && lastDelivery > today ? lastDelivery : today;
+  const firstDate = weekdays.length > 0 ? nextOnWeekdays(after, weekdays) : addDays(today, 1);
+  const otherDay = weekdays.find(weekday => weekday !== weekdayOf(firstDate));
+  const day2 = otherDay === undefined ? '' : weekdayLabel(otherDay);
 
   db.transaction(() => {
     const cycleId = db.prepare(`
@@ -77,7 +76,7 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
 
     const insertDelivery = db.prepare(`
       INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (?, ?, ?, 'PLANNED')`);
-    cycleDates(firstDate, subscription.frequency, subscription.day2).forEach((date, index) => {
+    cycleDates(firstDate, subscription.frequency, day2).forEach((date, index) => {
       insertDelivery.run(cycleId, index + 1, date);
     });
 
@@ -92,6 +91,36 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
     firstDelivery: firstDate,
     message: `${subscription.package_name} ₹${subscription.pack_amount} renewed: ${deliveriesPlanned} deliveries starting ${firstDate}${biweekly ? ' (biweekly — check the second weekday!)' : ''}. Payment pending ₹${subscription.pack_amount}.`
   };
+}
+
+/**
+ * The weekday(s) this customer is actually delivered on: the most frequent among
+ * their latest deliveries, once there are enough of them to tell a habit from a
+ * one-off. The Master's Day cell goes stale when a customer moves days, and for
+ * biweekly customers it names only one of the two visits, so it is the fallback.
+ * Ties go to the Day cell's weekdays, then to the most recent.
+ */
+function deliveryWeekdays(db: BusinessDb, subscription: SubscriptionRow, count: number): number[] {
+  const recent = (db.prepare(`
+    SELECT COALESCE(NULLIF(d.changed_date, ''), d.planned_date) AS date
+    FROM deliveries d JOIN cycles cy ON d.cycle_id = cy.id
+    WHERE cy.subscription_id = ? AND d.status <> 'SKIPPED' AND date <> ''
+    ORDER BY date DESC LIMIT ?
+  `).all(subscription.id, count * 4) as Array<{ date: string }>).map(row => weekdayOf(row.date));
+  const named = [weekdayIndex(subscription.day), weekdayIndex(subscription.day2)].filter(weekday => weekday >= 0);
+  if (recent.length < count * 3) return [...new Set([...named, ...recent])].slice(0, count);
+
+  const tally = new Map<number, number>();
+  recent.forEach(weekday => tally.set(weekday, (tally.get(weekday) ?? 0) + 1));
+  const score = (weekday: number) => (tally.get(weekday) ?? 0) * 100 + (named.includes(weekday) ? 10 : 0) - recent.indexOf(weekday);
+  return [...tally.keys()].sort((a, b) => score(b) - score(a)).slice(0, count);
+}
+
+/** First date strictly after `date` that falls on one of `weekdays`. */
+function nextOnWeekdays(date: string, weekdays: number[]): string {
+  let candidate = addDays(date, 1);
+  while (!weekdays.includes(weekdayOf(candidate))) candidate = addDays(candidate, 1);
+  return candidate;
 }
 
 export interface AutoRenewSummary {
