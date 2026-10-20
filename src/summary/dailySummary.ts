@@ -5,7 +5,7 @@ import { MessageSender } from '../bot/messageSender';
 import { parseItems } from '../utils/orderItems';
 import logger from '../utils/logger';
 import { DailySummary, InventoryItem, Order } from '../types';
-import { BUSINESS_TZ } from '../business/dates';
+import { BUSINESS_TZ, todayIST } from '../business/dates';
 
 export class DailySummaryGenerator {
   private ollamaClient: OllamaClient;
@@ -49,7 +49,7 @@ export class DailySummaryGenerator {
   }
 
   async generateAndSendSummary(date?: string): Promise<DailySummary | null> {
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const targetDate = date || todayIST();
     try {
       logger.info({ date: targetDate }, 'Generating daily summary');
 

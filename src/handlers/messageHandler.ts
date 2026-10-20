@@ -12,6 +12,7 @@ import { LanguageDetector, responses, formatResponse, Language } from '../i18n/l
 import { RecurrenceSpec, parseRecurrence, parseDayOfWeek, nextOccurrence, describeSchedule } from '../utils/recurrence';
 import { serializeItems, totalQuantity, displayItems } from '../utils/orderItems';
 import { generateOrderId, generateRecurringId } from '../utils/ids';
+import { todayIST } from '../business/dates';
 import logger from '../utils/logger';
 
 export interface MessageHandlerOptions {
@@ -548,7 +549,7 @@ Answer their question naturally and helpfully.`;
   ): Promise<void> {
     const spec = draft.recurrence!;
     const day = spec.day ?? 0;
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const firstDate = nextOccurrence(spec.frequency, day, today);
     const specs = draft.items.map(item => ({ name: item.name, quantity: item.quantity! }));
     const itemsDescription = serializeItems(specs);
@@ -659,7 +660,7 @@ Answer their question naturally and helpfully.`;
         return;
       }
       // Recompute from today so a long pause doesn't dump missed cycles
-      const nextDate = nextOccurrence(target.frequency, target.day, new Date().toISOString().split('T')[0]);
+      const nextDate = nextOccurrence(target.frequency, target.day, todayIST());
       await this.dataStore.updateRecurringOrder(recurringId, { status: 'ACTIVE', next_date: nextDate });
       await reply(formatResponse(responses.recurring_resumed[lang], { recurringId, date: nextDate }));
       return;

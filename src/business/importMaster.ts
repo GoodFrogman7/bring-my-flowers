@@ -10,7 +10,7 @@ import {
   isOneTimeId,
   normalizeCustomerId
 } from './parse';
-import { addDays, weekdayLabel, weekdayOf, weekdaysMentioned } from './dates';
+import { addDays, todayIST, weekdayLabel, weekdayOf, weekdaysMentioned } from './dates';
 import logger from '../utils/logger';
 
 /**
@@ -107,7 +107,7 @@ function secondWeekday(row: MasterRow): string {
 }
 
 export function importMaster(db: BusinessDb, workbookPath: string, options: { asOf?: string } = {}): ImportReport {
-  const asOf = options.asOf ?? new Date().toISOString().split('T')[0];
+  const asOf = options.asOf ?? todayIST();
   const workbook = XLSX.readFile(workbookPath, { sheets: ['MASTER'] });
   const sheet = workbook.Sheets['MASTER'];
   if (!sheet) throw new Error(`No MASTER tab in ${workbookPath}`);

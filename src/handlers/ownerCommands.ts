@@ -8,6 +8,7 @@ import { findBestFlowerMatch } from '../utils/fuzzyMatch';
 import { samePhone } from '../utils/ids';
 import { nextOccurrence, describeSchedule } from '../utils/recurrence';
 import { parseItems, displayItems } from '../utils/orderItems';
+import { addDays, todayIST } from '../business/dates';
 import logger from '../utils/logger';
 
 export interface OwnerCommandOptions {
@@ -88,7 +89,7 @@ export class OwnerCommandHandler {
           await reply(HELP);
           break;
         case 'today':
-          await reply(await this.ordersReport(new Date().toISOString().split('T')[0]));
+          await reply(await this.ordersReport(todayIST()));
           break;
         case 'orders':
           await reply(await this.ordersForArg(trimmed));
@@ -131,13 +132,9 @@ export class OwnerCommandHandler {
 
   private async ordersForArg(message: string): Promise<string> {
     const arg = message.split(/\s+/)[1]?.toLowerCase();
-    if (!arg) return this.ordersReport(new Date().toISOString().split('T')[0]);
+    if (!arg) return this.ordersReport(todayIST());
 
-    if (arg === 'tomorrow') {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      return this.ordersReport(tomorrow.toISOString().split('T')[0]);
-    }
+    if (arg === 'tomorrow') return this.ordersReport(addDays(todayIST(), 1));
     if (/^\d{4}-\d{2}-\d{2}$/.test(arg)) return this.ordersReport(arg);
     return `Couldn't read that date. Use "orders tomorrow" or "orders YYYY-MM-DD".`;
   }
@@ -310,7 +307,7 @@ export class OwnerCommandHandler {
     if (sub === 'resume') {
       if (recurring.status !== 'PAUSED') return `${recurringId} is ${recurring.status}, not paused.`;
       // Recompute from today so a long pause doesn't dump missed cycles
-      const today = new Date().toISOString().split('T')[0];
+      const today = todayIST();
       const nextDate = nextOccurrence(recurring.frequency, recurring.day, today);
       await dataStore.updateRecurringOrder(recurringId, { status: 'ACTIVE', next_date: nextDate });
       await notifier.sendCustomMessage(

@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { todayIST } from '../business/dates';
 import logger from '../utils/logger';
 import { MessageIntent, ParsedMessage, OllamaResponse } from '../types';
 
@@ -246,7 +247,7 @@ export class OllamaClient {
   async extractOrderDetails(message: string): Promise<ExtractedOrderDetails> {
     const now = new Date();
     const systemPrompt = `You are an expert at extracting structured data from natural language.
-Today's date is ${now.toISOString().split('T')[0]} (${longDate(now)}).
+Today's date is ${todayIST(now)} (${longDate(now)}).
 
 Extract flower order details and return ONLY valid JSON. Be smart about:
 - Spelling variations (lillies = lilies, rozes = roses)

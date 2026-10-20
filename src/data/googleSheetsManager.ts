@@ -1,4 +1,5 @@
 import { google } from 'googleapis';
+import { todayIST } from '../business/dates';
 import logger from '../utils/logger';
 import { Order, InventoryItem, Delivery, DailyLog, OrderStatus, RecurringOrder, RecurringFrequency, RecurringStatus, ACTIVE_ORDER_STATUSES } from '../types';
 import { DataStore, RecurringOrderUpdate } from './dataStore';
@@ -177,7 +178,7 @@ export class GoogleSheetsManager implements DataStore {
 
   async getUpcomingOrderByCustomerPhone(phone: string): Promise<Order | null> {
     const orders = await this.getAllOrders();
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const upcoming = orders
       .filter(o =>
         o.customer_phone === phone &&

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as lockfile from 'proper-lockfile';
+import { todayIST } from '../business/dates';
 import logger from '../utils/logger';
 import { Order, InventoryItem, Delivery, DailyLog, RecurringOrder, ACTIVE_ORDER_STATUSES } from '../types';
 import { DataStore, RecurringOrderUpdate } from './dataStore';
@@ -174,7 +175,7 @@ export class ExcelManager implements DataStore {
   }
 
   async getUpcomingOrderByCustomerPhone(phone: string): Promise<Order | null> {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const orders = await this.getAllOrders();
     const upcoming = orders
       .filter(o =>

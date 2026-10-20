@@ -8,7 +8,7 @@ import { responses, formatResponse, Language } from '../i18n/languageDetector';
 import { nextOccurrence } from '../utils/recurrence';
 import { parseItems, displayItems } from '../utils/orderItems';
 import { generateOrderId } from '../utils/ids';
-import { BUSINESS_TZ, cronFor } from '../business/dates';
+import { BUSINESS_TZ, cronFor, todayIST } from '../business/dates';
 import logger from '../utils/logger';
 
 export interface DailyOpsOptions {
@@ -66,7 +66,7 @@ export class DailyOpsScheduler {
    * the cycle fulfilled or was skipped for stock — a skipped cycle alerts the
    * owners instead of silently retrying and delivering late.
    */
-  async runRecurringOnce(today: string = new Date().toISOString().split('T')[0]): Promise<{ created: number; skipped: number }> {
+  async runRecurringOnce(today: string = todayIST()): Promise<{ created: number; skipped: number }> {
     const { dataStore, fulfillment } = this.options;
     let created = 0;
     let skipped = 0;
@@ -149,7 +149,7 @@ export class DailyOpsScheduler {
    * Remind every customer whose confirmed order is scheduled for today.
    * PENDING_PAYMENT orders are excluded — nothing ships until payment.
    */
-  async runRemindersOnce(today: string = new Date().toISOString().split('T')[0]): Promise<number> {
+  async runRemindersOnce(today: string = todayIST()): Promise<number> {
     const { dataStore, notifier } = this.options;
     const orders = await dataStore.getOrdersByDate(today);
     const toRemind = orders.filter(o => o.status === 'CONFIRMED' || o.status === 'RESCHEDULED');
