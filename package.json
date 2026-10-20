@@ -30,6 +30,7 @@
     "del-sheet": "ts-node scripts/make-del-sheet.ts",
     "compare:sheets": "ts-node scripts/compare-del-sheets.ts",
     "accuracy": "ts-node scripts/sheet-accuracy.ts",
+    "replay": "ts-node scripts/replay-accuracy.ts",
     "verify": "ts-node scripts/verify-setup.ts",
     "verify:enhanced": "ts-node scripts/setup-enhanced.ts",
     "test:ollama": "ts-node scripts/test-ollama.ts",
