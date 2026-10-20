@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { openDb, BusinessDb } from '../src/business/db';
 import { routeGroupMessage, fallbackAnswer, buildBusinessSnapshot, GroupAssistant } from '../src/business/groupAssistant';
 import { MessageSender } from '../src/bot/messageSender';
+
+const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
 
 const TODAY = '2026-07-06'; // Monday
 const TOMORROW = '2026-07-07';
@@ -155,7 +160,7 @@ describe('GroupAssistant.handle', () => {
     const docs: Array<{ to: string; filePath: string }> = [];
     const assistant = new GroupAssistant({
       db, sender: fakeSender(sent, docs), groupJid: 'g@g.us',
-      delSheetDir: './data', today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');

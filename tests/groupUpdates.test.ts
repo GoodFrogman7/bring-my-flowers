@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as os from 'os';
+import * as path from 'path';
 import * as fs from 'fs';
 import { openDb, BusinessDb } from '../src/business/db';
 import {
@@ -11,6 +13,8 @@ import {
 import { dueRows } from '../src/business/delSheet';
 import { GroupUpdatesScheduler, ownerSheetDmEnabled, groupSheetSendEnabled } from '../src/scheduler/groupUpdates';
 import { MessageSender } from '../src/bot/messageSender';
+
+const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
 
 const TODAY = '2026-07-06'; // Monday
 const TOMORROW = '2026-07-07';
@@ -261,7 +265,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: ['+919717173327'],
-      delSheetDir: './data', today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY
     });
     await scheduler.runOnce();
 
@@ -271,7 +275,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     expect(sent).toHaveLength(0);
     expect(docs.filter(d => d.to === 'g@g.us')).toHaveLength(1);
     expect(docs.filter(d => d.to === '+919717173327')).toHaveLength(0);
-    expect(fs.existsSync(`./data/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
+    expect(fs.existsSync(`${SHEET_DIR}/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
 
     if (prevDm === undefined) delete process.env.OWNER_SHEET_DM; else process.env.OWNER_SHEET_DM = prevDm;
     if (prevGroup === undefined) delete process.env.GROUP_SHEET_SEND; else process.env.GROUP_SHEET_SEND = prevGroup;
@@ -290,7 +294,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     };
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: './data', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY
     });
     await scheduler.runOnce();
 
@@ -314,7 +318,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: ['+919717173327'],
-      delSheetDir: './data', today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY
     });
     await scheduler.runOnce();
 

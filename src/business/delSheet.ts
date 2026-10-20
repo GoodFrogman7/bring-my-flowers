@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import * as XLSX from 'xlsx';
 import { BusinessDb } from './db';
 import { deliveryStatusString, PaymentStatus } from './parse';
@@ -205,6 +207,7 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
   ];
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(procurementGrid), 'Procurement');
 
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
   XLSX.writeFile(workbook, outPath);
   const autoAssigned = rows.length - manual.length;
   logger.info({ date, rows: rows.length, autoAssigned, manual: manual.length, outPath }, 'Delivery sheet generated');

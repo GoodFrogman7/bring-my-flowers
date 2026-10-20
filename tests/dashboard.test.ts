@@ -1,10 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { openDb, BusinessDb } from '../src/business/db';
 import { insertGroupMessage, processGroupMessages } from '../src/business/groupUpdates';
 import { startDashboard } from '../src/dashboard/dashboard';
 import { GroupUpdatesScheduler } from '../src/scheduler/groupUpdates';
+
+const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
 
 const TODAY = '2026-07-14';
 
@@ -32,7 +37,7 @@ beforeEach(async () => {
               VALUES (1, 1, 4, 1950, 487.5, 'PENDING', 1950)`).run();
   db.prepare(`INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (1, 1, ?, 'PLANNED')`).run(TODAY);
 
-  const scheduler = new GroupUpdatesScheduler({ db, delSheetDir: './data', today: () => TODAY });
+  const scheduler = new GroupUpdatesScheduler({ db, delSheetDir: SHEET_DIR, today: () => TODAY });
   server = startDashboard({
     db,
     answer: async question => `echo: ${question}`,

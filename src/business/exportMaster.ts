@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import * as XLSX from 'xlsx';
 import { BusinessDb } from './db';
 import logger from '../utils/logger';
@@ -117,6 +119,7 @@ export function writeMasterView(db: BusinessDb, outPath: string): number {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(grid), 'MASTER');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
   XLSX.writeFile(workbook, outPath);
 
   const rows = grid.length - 1;
