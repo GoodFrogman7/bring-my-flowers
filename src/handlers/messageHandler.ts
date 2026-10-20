@@ -9,7 +9,7 @@ import { findBestFlowerMatch, areFlowerNamesSimilar } from '../utils/fuzzyMatch'
 import { OrderSessionStore, OrderDraft, DraftItem, parseQuantity } from '../conversation/orderSession';
 import { OrderFulfillment } from './orderFulfillment';
 import { LanguageDetector, responses, formatResponse, Language } from '../i18n/languageDetector';
-import { parseRecurrence, parseDayOfWeek, nextOccurrence, describeSchedule } from '../utils/recurrence';
+import { RecurrenceSpec, parseRecurrence, parseDayOfWeek, nextOccurrence, describeSchedule } from '../utils/recurrence';
 import { serializeItems, totalQuantity, displayItems } from '../utils/orderItems';
 import { generateOrderId, generateRecurringId } from '../utils/ids';
 import logger from '../utils/logger';
@@ -33,6 +33,20 @@ const YES_PATTERN = /^\s*(y|yes|yeah|yep|sure|ok|okay|confirm|confirmed|haan|ji)
 const NO_PATTERN = /^\s*(n|no|nope|nah)\b/i;
 
 type RecurringAction = 'pause' | 'resume' | 'cancel' | 'list';
+
+type AskContext = {
+  availableFlowers?: string[];
+  matchedFlower?: string;
+  flowerPrice?: number;
+  flowerStock?: number;
+  requestedQuantity?: number;
+  requestedFlower?: string | null;
+  error: string;
+};
+
+function todayLong(): string {
+  return new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
 
 export class MessageHandler {
   private ollamaClient: OllamaClient;
@@ -198,7 +212,7 @@ export class MessageHandler {
 
       const systemPrompt = `You are a knowledgeable flower shop assistant.
 Be helpful, natural, and concise. Under 60 words.
-Today: ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}`;
+Today: ${todayLong()}`;
 
       const prompt = `Customer asked: "${question}"
 
@@ -214,8 +228,6 @@ Answer their question naturally and helpfully.`;
       await this.notifier.sendCustomMessage(phone, "I'm here to help! What would you like to know?");
     }
   }
-
-  // ---- Order pipeline ------------------------------------------------------
 
   private async startOrder(phone: string, message: string, options: { recurring?: boolean } = {}): Promise<void> {
     logger.info({ phone, message, recurring: options.recurring }, 'Starting order conversation');
@@ -265,7 +277,7 @@ Answer their question naturally and helpfully.`;
   /**
    * Merge whatever this message tells us into the draft. Cheap local parses
    * first (a bare "10" needs no LLM); otherwise LLM extraction, whose failure
-   * is non-fatal — we just re-ask for whatever is still missing.
+   * is non-fatal: we just re-ask for whatever is still missing.
    */
   private async applyExtraction(draft: OrderDraft, message: string): Promise<void> {
     // Recurrence can arrive at any point ("actually make that weekly")
@@ -316,8 +328,9 @@ Answer their question naturally and helpfully.`;
               : entry.quantity;
           }
         } else {
+          // A bare flower name takes the quantity given before it, if any
           const itemQuantity = entry.quantity ?? draft.pendingQuantity;
-          if (entry.quantity === null && draft.pendingQuantity !== null) draft.pendingQuantity = null;
+          if (entry.quantity === null) draft.pendingQuantity = null;
           const newItem: DraftItem = { name: entry.flowers, quantity: itemQuantity };
           draft.items.push(newItem);
           addedThisMessage.add(newItem);
@@ -367,7 +380,6 @@ Answer their question naturally and helpfully.`;
       return;
     }
 
-    // Resolve every requested name to an exact inventory item
     for (const item of draft.items) {
       const flowerMatch = findBestFlowerMatch(item.name, availableFlowers);
       if (!flowerMatch || flowerMatch.confidence < 0.6) {
@@ -384,7 +396,6 @@ Answer their question naturally and helpfully.`;
       item.name = flowerMatch.match;
     }
 
-    // Merge duplicate mentions of the same flower by summing quantities
     const merged: DraftItem[] = [];
     for (const item of draft.items) {
       const existing = merged.find(other => other.name === item.name);
@@ -417,35 +428,11 @@ Answer their question naturally and helpfully.`;
     const totalPrice = lineItems.reduce((sum, line) => sum + line.quantity * line.flower.unit_price, 0);
     const itemsDescription = serializeItems(lineItems.map(line => ({ name: line.flower.item_name, quantity: line.quantity })));
 
-    // Subscription drafts: collect the delivery day, confirm, create. Stock
-    // is checked per cycle by the scheduler, not frozen at signup.
     if (draft.recurrence) {
-      if (draft.recurrence.day === null) {
-        draft.stage = 'COLLECTING';
-        this.orderSessions.set(phone, draft);
-        const question = draft.recurrence.frequency === 'MONTHLY'
-          ? 'Which day of the month should we deliver? (1-28)'
-          : `Which day should we deliver ${itemsDescription} every week? (e.g. Monday)`;
-        await this.notifier.sendCustomMessage(phone, question);
-        return;
-      }
-
-      if (draft.stage !== 'AWAITING_CONFIRMATION') {
-        draft.stage = 'AWAITING_CONFIRMATION';
-        this.orderSessions.set(phone, draft);
-        await this.notifier.sendCustomMessage(
-          phone,
-          `Here's your subscription:\n\n${itemsDescription} ${describeSchedule(draft.recurrence.frequency, draft.recurrence.day)} — ₹${totalPrice} per delivery\n\nReply YES to confirm or NO to cancel.`
-        );
-        return;
-      }
-
-      this.orderSessions.clear(phone);
-      await this.createSubscription(phone, draft, totalPrice);
+      await this.advanceSubscription(phone, draft, draft.recurrence, itemsDescription, totalPrice);
       return;
     }
 
-    // One-off orders: every line must be in stock right now
     for (const line of lineItems) {
       if (line.flower.quantity < line.quantity) {
         logger.warn({
@@ -499,20 +486,42 @@ Answer their question naturally and helpfully.`;
     });
   }
 
-  private async askAndSave(
+  /**
+   * Subscriptions skip the stock check: the scheduler checks stock each cycle,
+   * not at signup.
+   */
+  private async advanceSubscription(
     phone: string,
-    message: string,
     draft: OrderDraft,
-    context: {
-      availableFlowers?: string[];
-      matchedFlower?: string;
-      flowerPrice?: number;
-      flowerStock?: number;
-      requestedQuantity?: number;
-      error: string;
-      requestedFlower?: string | null;
-    }
+    spec: RecurrenceSpec,
+    itemsDescription: string,
+    totalPrice: number
   ): Promise<void> {
+    if (spec.day === null) {
+      draft.stage = 'COLLECTING';
+      this.orderSessions.set(phone, draft);
+      const question = spec.frequency === 'MONTHLY'
+        ? 'Which day of the month should we deliver? (1-28)'
+        : `Which day should we deliver ${itemsDescription} every week? (e.g. Monday)`;
+      await this.notifier.sendCustomMessage(phone, question);
+      return;
+    }
+
+    if (draft.stage !== 'AWAITING_CONFIRMATION') {
+      draft.stage = 'AWAITING_CONFIRMATION';
+      this.orderSessions.set(phone, draft);
+      await this.notifier.sendCustomMessage(
+        phone,
+        `Here's your subscription:\n\n${itemsDescription} ${describeSchedule(spec.frequency, spec.day)} — ₹${totalPrice} per delivery\n\nReply YES to confirm or NO to cancel.`
+      );
+      return;
+    }
+
+    this.orderSessions.clear(phone);
+    await this.createSubscription(phone, draft, totalPrice);
+  }
+
+  private async askAndSave(phone: string, message: string, draft: OrderDraft, context: AskContext): Promise<void> {
     draft.stage = 'COLLECTING';
     this.orderSessions.set(phone, draft);
 
@@ -531,8 +540,6 @@ Answer their question naturally and helpfully.`;
     });
     await this.notifier.sendCustomMessage(phone, response);
   }
-
-  // ---- Subscriptions ---------------------------------------------------------
 
   private async createSubscription(
     phone: string,
@@ -599,93 +606,69 @@ Answer their question naturally and helpfully.`;
   }
 
   private async handleRecurringManage(phone: string, message: string, action: RecurringAction): Promise<void> {
-    const language: Language = this.languageDetector.detectLanguage(message);
+    const reply = (text: string) => this.notifier.sendCustomMessage(phone, text);
     const subscriptions = (await this.dataStore.getRecurringOrdersByCustomerPhone(phone))
       .filter(r => r.status !== 'CANCELLED');
-
-    const describe = (r: RecurringOrder) =>
-      `${r.recurring_id}: ${displayItems(r.items, r.quantity)} ${describeSchedule(r.frequency, r.day)} (${r.status}, next ${r.next_date})`;
+    const listing = subscriptions
+      .map(r => `${r.recurring_id}: ${displayItems(r.items, r.quantity)} ${describeSchedule(r.frequency, r.day)} (${r.status}, next ${r.next_date})`)
+      .join('\n');
 
     if (action === 'list') {
-      await this.notifier.sendCustomMessage(
-        phone,
-        subscriptions.length === 0
-          ? "You don't have any subscriptions yet. Want one? Just tell me, e.g. \"10 roses every Monday\"."
-          : `Your subscriptions:\n\n${subscriptions.map(describe).join('\n')}`
-      );
+      await reply(subscriptions.length === 0
+        ? "You don't have any subscriptions yet. Want one? Just tell me, e.g. \"10 roses every Monday\"."
+        : `Your subscriptions:\n\n${listing}`);
       return;
     }
 
     if (subscriptions.length === 0) {
-      await this.notifier.sendCustomMessage(
-        phone,
-        "You don't have an active subscription. To start one, just tell me, e.g. \"10 roses every Monday\"."
-      );
+      await reply("You don't have an active subscription. To start one, just tell me, e.g. \"10 roses every Monday\".");
       return;
     }
 
     const idInMessage = message.toUpperCase().match(/\bREC-[A-Z0-9-]+\b/)?.[0];
-    let target = idInMessage
+    const target = idInMessage
       ? subscriptions.find(r => r.recurring_id === idInMessage)
       : subscriptions.length === 1 ? subscriptions[0] : undefined;
 
     if (idInMessage && !target) {
-      await this.notifier.sendCustomMessage(
-        phone,
-        `I couldn't find ${idInMessage}. Your subscriptions:\n\n${subscriptions.map(describe).join('\n')}`
-      );
+      await reply(`I couldn't find ${idInMessage}. Your subscriptions:\n\n${listing}`);
       return;
     }
 
     if (!target) {
-      await this.notifier.sendCustomMessage(
-        phone,
-        `You have ${subscriptions.length} subscriptions — which one?\n\n${subscriptions.map(describe).join('\n')}\n\nReply e.g. "${action} ${subscriptions[0].recurring_id}".`
-      );
+      await reply(`You have ${subscriptions.length} subscriptions — which one?\n\n${listing}\n\nReply e.g. "${action} ${subscriptions[0].recurring_id}".`);
       return;
     }
 
-    const lang = (target.language as Language) || language;
+    const lang = (target.language as Language) || this.languageDetector.detectLanguage(message);
     const recurringId = target.recurring_id;
 
     if (action === 'pause') {
       if (target.status !== 'ACTIVE') {
-        await this.notifier.sendCustomMessage(phone, `${recurringId} is already paused.`);
+        await reply(`${recurringId} is already paused.`);
         return;
       }
       await this.dataStore.updateRecurringOrder(recurringId, { status: 'PAUSED' });
-      await this.notifier.sendCustomMessage(
-        phone,
-        formatResponse(responses.recurring_paused[lang], { recurringId })
-      );
+      await reply(formatResponse(responses.recurring_paused[lang], { recurringId }));
       return;
     }
 
     if (action === 'resume') {
       if (target.status !== 'PAUSED') {
-        await this.notifier.sendCustomMessage(phone, `${recurringId} is already active.`);
+        await reply(`${recurringId} is already active.`);
         return;
       }
       // Recompute from today so a long pause doesn't dump missed cycles
       const nextDate = nextOccurrence(target.frequency, target.day, new Date().toISOString().split('T')[0]);
       await this.dataStore.updateRecurringOrder(recurringId, { status: 'ACTIVE', next_date: nextDate });
-      await this.notifier.sendCustomMessage(
-        phone,
-        formatResponse(responses.recurring_resumed[lang], { recurringId, date: nextDate })
-      );
+      await reply(formatResponse(responses.recurring_resumed[lang], { recurringId, date: nextDate }));
       return;
     }
 
-    // cancel
     await this.dataStore.updateRecurringOrder(recurringId, { status: 'CANCELLED' });
-    await this.notifier.sendCustomMessage(
-      phone,
-      formatResponse(responses.recurring_cancelled[lang], { recurringId })
-    );
+    await reply(formatResponse(responses.recurring_cancelled[lang], { recurringId }));
     logger.info({ recurring_id: recurringId, phone }, 'Subscription cancelled by customer');
   }
-
-  // ---- Fallback ------------------------------------------------------------
 
   private async handleUnknown(phone: string, message: string): Promise<void> {
     logger.info({ phone, message }, 'Handling unknown intent');
@@ -699,7 +682,7 @@ We sell: ${flowerList || 'Roses, Lilies, Tulips'}
 Services: Order flowers, cancel/reschedule deliveries, check order status
 
 Be warm, natural, and helpful. Keep responses under 40 words.
-Today: ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}`;
+Today: ${todayLong()}`;
 
       const prompt = `Customer said: "${message}"
 
