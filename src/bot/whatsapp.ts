@@ -428,16 +428,15 @@ export class WhatsAppBot implements MessageSender {
     return this.connected;
   }
 
+  /**
+   * Close the socket but keep the device linked. sock.logout() would unlink
+   * it server-side, forcing a fresh QR scan after every restart.
+   */
   async disconnect(): Promise<void> {
     this.clearReconnectWatchdog();
     this.clearDisconnectExitTimer();
     if (!this.sock) return;
-    try {
-      await this.sock.logout();
-    } catch {
-      await this.destroySocket();
-    }
-    this.sock = null;
+    await this.destroySocket();
     this.connected = false;
     logger.info('WhatsApp bot disconnected');
   }
