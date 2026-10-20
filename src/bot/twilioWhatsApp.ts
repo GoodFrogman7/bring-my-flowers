@@ -6,12 +6,11 @@ export class TwilioWhatsAppBot implements MessageSender {
   private client: twilio.Twilio;
   private from: string;
   private messageHandler: ((from: string, message: string) => Promise<void>) | null = null;
-  private connected: boolean = false;
+  private connected = true;
 
   constructor(accountSid: string, authToken: string, fromNumber: string) {
     this.client = twilio(accountSid, authToken);
     this.from = fromNumber;
-    this.connected = true;
   }
 
   async start(): Promise<void> {
@@ -23,12 +22,10 @@ export class TwilioWhatsAppBot implements MessageSender {
     this.messageHandler = handler;
   }
 
-  // This method will be called by webhook endpoint
+  /** Called by the Twilio webhook route for each inbound message. */
   async handleIncomingWebhook(from: string, body: string): Promise<void> {
-    if (this.messageHandler) {
-      const phoneNumber = from.replace('whatsapp:', '');
-      await this.messageHandler(phoneNumber, body);
-    }
+    if (!this.messageHandler) return;
+    await this.messageHandler(from.replace('whatsapp:', ''), body);
   }
 
   async sendMessage(to: string, message: string): Promise<boolean> {
@@ -38,15 +35,12 @@ export class TwilioWhatsAppBot implements MessageSender {
     }
 
     try {
-      // Ensure whatsapp: prefix
       const toNumber = to.startsWith('whatsapp:') ? to : `whatsapp:${to}`;
-      
       await this.client.messages.create({
         body: message,
         from: this.from,
         to: toNumber
       });
-      
       logger.info({ to, message }, 'Twilio message sent');
       return true;
     } catch (error) {
@@ -71,4 +65,3 @@ export class TwilioWhatsAppBot implements MessageSender {
     logger.info('Twilio WhatsApp bot disconnected');
   }
 }
-

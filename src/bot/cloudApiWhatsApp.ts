@@ -25,7 +25,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   constructor(
     private readonly phoneNumberId: string,
     private readonly accessToken: string,
-    apiVersion: string = 'v22.0'
+    apiVersion = 'v22.0'
   ) {
     this.endpoint = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
   }
@@ -45,7 +45,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   async sendTemplate(
     to: string,
     templateName: string,
-    languageCode: string = 'en_US',
+    languageCode = 'en_US',
     components?: unknown[]
   ): Promise<boolean> {
     return this.send(to, {

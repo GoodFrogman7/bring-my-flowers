@@ -1,6 +1,6 @@
 /**
- * Outbound-messaging contract shared by the Baileys and Twilio bots so
- * notifiers and schedulers work with either transport.
+ * Outbound-messaging contract implemented by every transport (Baileys, Twilio,
+ * Cloud API, dashboard) so notifiers and schedulers work with any of them.
  */
 export interface MessageSender {
   sendMessage(to: string, message: string): Promise<boolean>;
