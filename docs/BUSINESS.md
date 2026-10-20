@@ -196,10 +196,10 @@ updates, run the renewal/review engine, and generate the Excel delivery sheet.
 
 - Every message is read and staged for the nightly parser.
 - The bot **only replies when called**: `Bot, …`, `Flower Bot, …`, or `BMF, …`.
-- `Bot, send sheet` is the only default way to get the `.xlsx` in WhatsApp.
-- Nightly run writes the sheet for the dashboard; it does **not** auto-post the
-  file (or summary) to WhatsApp unless `GROUP_SHEET_SEND` / `GROUP_NIGHTLY_SUMMARY`
-  are enabled.
+- `Bot, send sheet` fetches the `.xlsx` on demand.
+- Nightly run writes the sheet for the dashboard and also posts the `.xlsx` to
+  the Updates group (`GROUP_SHEET_SEND=0` turns that off). The nightly text
+  summary stays off unless `GROUP_NIGHTLY_SUMMARY=1`.
 - Personal chats are ignored. Owner sheet DMs stay off unless `OWNER_SHEET_DM=1`.
 
 **Answer quality (degradation chain, safest first):**
