@@ -1,6 +1,6 @@
 /**
- * Owner console — premium ops UI for screenshots + daily owner use.
- * Inline HTML/CSS/JS so business mode ships zero static build step.
+ * Owner console, WhatsApp link page and sign-in page. Each is inline HTML, CSS
+ * and JS so business mode needs no static build step.
  */
 export const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -58,7 +58,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid rgba(155,58,58,0.12);
   }
   #status-banner.ok { background: var(--ok-bg); color: var(--ok); border-color: rgba(42,122,90,0.15); }
-  #status-banner a { color: inherit; font-weight: 600; }
 
   .topbar {
     position: sticky; top: 0; z-index: 40;
@@ -300,7 +299,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     border-left: 3px solid var(--accent); background: rgba(196,92,106,0.06);
     padding: 12px 14px; border-radius: 0 12px 12px 0; margin: 12px 0; font-size: 13px;
   }
-  .callout.gold { border-color: var(--gold); background: rgba(184,149,106,0.08); }
   .manual-update-panel { margin-top: 20px; border-color: rgba(42,122,90,0.22); }
   .manual-update-panel h2 { margin-top: 0; }
   .manual-update-panel p { color: var(--ink-soft); margin: 0 0 12px; }
@@ -363,13 +361,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <div class="eyebrow">Owner console · Gurgaon</div>
       <h1>Your shop,<br>one quiet dashboard.</h1>
       <p class="lead">Deliveries, collections, review queue, and tomorrow's sheet — without WhatsApp noise. Staff call the bot when they need it.</p>
-      <div class="hero-stats" id="hero-stats">
+      <div class="hero-stats">
         <div class="hero-stat"><div class="num" id="stat-customers">—</div><div class="lbl">Customers</div></div>
         <div class="hero-stat"><div class="num" id="stat-subs">—</div><div class="lbl">Active subs</div></div>
         <div class="hero-stat"><div class="num" id="stat-review">—</div><div class="lbl">Needs review</div></div>
       </div>
     </div>
-    <div class="pulse-card" id="pulse-card">
+    <div class="pulse-card">
       <div class="label">Tomorrow's operations</div>
       <div class="big" id="pulse-count">—</div>
       <div class="sub" id="pulse-date">Loading…</div>
@@ -450,7 +448,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <section id="tab-settings" class="hidden">
       <div class="settings-grid">
         <div>
-          <div class="panel settings-block" id="input-help-block">
+          <div class="panel settings-block">
             <h3 id="settings-how-title">How the WhatsApp bot works</h3>
             <p id="settings-how-copy">Listens only in the <strong>Updates</strong> group. Personal chats ignored.</p>
             <ul id="settings-how-list">
@@ -495,6 +493,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 <script>
 const rupees = n => '₹' + Math.round(n).toLocaleString('en-IN');
 const el = id => document.getElementById(id);
+const frameNote = html => '<p class="empty" style="padding:16px;font-size:13px">' + html + '</p>';
 let qrTimer = null;
 
 function toast(msg) {
@@ -506,9 +505,9 @@ function toast(msg) {
 
 function switchTab(name) {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  for (const tab of ['home', 'deliveries', 'money', 'review', 'chat', 'settings']) {
-    el('tab-' + tab).classList.toggle('hidden', tab !== name);
-  }
+  document.querySelectorAll('main > section').forEach(section => {
+    section.classList.toggle('hidden', section.id !== 'tab-' + name);
+  });
   el('chat-form').classList.toggle('hidden', name !== 'chat');
   if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
   if (name === 'home') loadOverview();
@@ -523,13 +522,13 @@ document.querySelectorAll('.prompt-chips button').forEach(btn => {
   btn.onclick = () => { el('chat-input').value = btn.dataset.q; el('chat-form').requestSubmit(); };
 });
 
+async function readError(response, fallback) {
+  try { return (await response.json()).error || fallback; } catch { return fallback; }
+}
+
 async function getJson(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) {
-    let detail = 'Request failed';
-    try { const body = await response.json(); detail = body.error || detail; } catch {}
-    throw new Error(detail);
-  }
+  if (!response.ok) throw new Error(await readError(response, 'Request failed'));
   return response.json();
 }
 
@@ -540,36 +539,47 @@ function setManualStatus(message, kind) {
 }
 
 function setManualButtons(disabled) {
-  ['apply-update', 'save-update', 'apply-saved-updates'].forEach(id => {
-    const button = el(id);
-    if (button) button.disabled = disabled;
-  });
+  ['apply-update', 'save-update', 'apply-saved-updates'].forEach(id => { el(id).disabled = disabled; });
 }
 
-function describeRun(result) {
-  const parts = [];
-  if (result.processed) parts.push(result.processed + ' update' + (result.processed === 1 ? '' : 's') + ' processed');
-  else parts.push('No new updates were waiting');
-  if (result.oneOffOrders) parts.push(result.oneOffOrders + ' order' + (result.oneOffOrders === 1 ? '' : 's') + ' added');
-  if (result.customerUpdates) parts.push(result.customerUpdates + ' subscription update' + (result.customerUpdates === 1 ? '' : 's'));
-  if (result.autoRenewed) parts.push(result.autoRenewed + ' subscription' + (result.autoRenewed === 1 ? '' : 's') + ' renewed');
-  if (result.escalated && result.escalated.length) parts.push(result.escalated.length + ' sent to Review');
-  return parts.join(' · ') + '. Tomorrow\\'s sheet is ready.';
-}
-
-async function applySavedUpdates() {
+async function runManualTask(progress, failure, task) {
   setManualButtons(true);
-  setManualStatus('Applying updates and preparing tomorrow\\'s sheet…');
+  setManualStatus(progress);
   try {
-    const result = await getJson('/api/updates/apply', { method: 'POST' });
-    setManualStatus(describeRun(result), result.escalated && result.escalated.length ? 'warn' : 'ok');
-    toast(result.escalated && result.escalated.length ? 'Applied — check Review' : 'Updates applied');
-    loadOverview();
+    await task();
   } catch (error) {
-    setManualStatus(error.message || 'Could not apply updates.', 'warn');
+    setManualStatus(error.message || failure, 'warn');
   } finally {
     setManualButtons(false);
   }
+}
+
+const escalatedCount = result => (result.escalated || []).length;
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+function describeRun(result) {
+  const parts = [];
+  if (result.processed) parts.push(plural(result.processed, 'update') + ' processed');
+  else parts.push('No new updates were waiting');
+  if (result.oneOffOrders) parts.push(plural(result.oneOffOrders, 'order') + ' added');
+  if (result.customerUpdates) parts.push(plural(result.customerUpdates, 'subscription update'));
+  if (result.autoRenewed) parts.push(plural(result.autoRenewed, 'subscription') + ' renewed');
+  const escalated = escalatedCount(result);
+  if (escalated) parts.push(escalated + ' sent to Review');
+  return parts.join(' · ') + ". Tomorrow's sheet is ready.";
+}
+
+function showRunResult(result, doneToast) {
+  const escalated = escalatedCount(result) > 0;
+  setManualStatus(describeRun(result), escalated ? 'warn' : 'ok');
+  toast(escalated ? 'Applied — check Review' : doneToast);
+}
+
+async function applySavedUpdates() {
+  await runManualTask("Applying updates and preparing tomorrow's sheet…", 'Could not apply updates.', async () => {
+    showRunResult(await getJson('/api/updates/apply', { method: 'POST' }), 'Updates applied');
+    loadOverview();
+  });
 }
 
 async function submitManualUpdate(applyNow) {
@@ -580,9 +590,8 @@ async function submitManualUpdate(applyNow) {
     input.focus();
     return;
   }
-  setManualButtons(true);
-  setManualStatus(applyNow ? 'Saving and applying update…' : 'Saving update…');
-  try {
+  const progress = applyNow ? 'Saving and applying update…' : 'Saving update…';
+  await runManualTask(progress, 'Could not save the update.', async () => {
     await getJson('/api/updates', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -590,19 +599,13 @@ async function submitManualUpdate(applyNow) {
     });
     input.value = '';
     if (applyNow) {
-      const result = await getJson('/api/updates/apply', { method: 'POST' });
-      setManualStatus(describeRun(result), result.escalated && result.escalated.length ? 'warn' : 'ok');
-      toast(result.escalated && result.escalated.length ? 'Applied — check Review' : 'Update applied');
+      showRunResult(await getJson('/api/updates/apply', { method: 'POST' }), 'Update applied');
     } else {
       setManualStatus('Saved. Apply it now or leave it for the nightly run.', 'ok');
       toast('Update saved');
     }
     loadOverview();
-  } catch (error) {
-    setManualStatus(error.message || 'Could not save the update.', 'warn');
-  } finally {
-    setManualButtons(false);
-  }
+  });
 }
 
 el('apply-update').onclick = () => submitManualUpdate(true);
@@ -625,49 +628,52 @@ function zoneBars(byZone, dark) {
   ).join('');
 }
 
+function isWhatsAppOnline(health) {
+  return Boolean(health.whatsappConnected && health.linked && health.updatesGroupConfigured);
+}
+
 function applyHealth(health) {
   const banner = el('status-banner');
   const waPill = el('pill-wa');
-  if (health && health.whatsappRequired === false) {
+  if (!health) {
+    banner.style.display = 'none';
+    return;
+  }
+  if (health.whatsappRequired === false) {
     waPill.className = 'pill ok';
     waPill.innerHTML = '<span class="dot"></span> Dashboard mode';
     banner.className = 'ok';
     banner.style.display = 'block';
     banner.textContent = 'Dashboard mode is active · WhatsApp is optional · Paste staff updates below';
-    const qrPanel = el('whatsapp-settings-panel');
-    if (qrPanel) qrPanel.classList.add('hidden');
-    const title = el('settings-how-title');
-    const copy = el('settings-how-copy');
-    const list = el('settings-how-list');
-    const callout = el('settings-how-callout');
-    if (title) title.textContent = 'Daily updates';
-    if (copy) copy.innerHTML = 'Use the dashboard as the single place to run the shop. WhatsApp can stay on the phone for normal conversations.';
-    if (list) list.innerHTML = '<li>Copy the exact staff update and paste it on Overview.</li><li>Click <strong>Apply this update</strong> for an immediate safe run.</li><li>Download tomorrow\\'s sheet when you are ready.</li>';
-    if (callout) callout.textContent = 'Clear instructions are applied automatically. Unclear ones stay in Review so a human can decide.';
+    el('whatsapp-settings-panel').classList.add('hidden');
+    el('settings-how-title').textContent = 'Daily updates';
+    el('settings-how-copy').innerHTML = 'Use the dashboard as the single place to run the shop. WhatsApp can stay on the phone for normal conversations.';
+    el('settings-how-list').innerHTML = "<li>Copy the exact staff update and paste it on Overview.</li><li>Click <strong>Apply this update</strong> for an immediate safe run.</li><li>Download tomorrow's sheet when you are ready.</li>";
+    el('settings-how-callout').textContent = 'Clear instructions are applied automatically. Unclear ones stay in Review so a human can decide.';
     return;
   }
-  if (health) {
-    if (health.whatsappConnected && health.linked && health.updatesGroupConfigured) {
-      waPill.className = 'pill ok';
-      waPill.innerHTML = health.phoneNumber
-        ? '<span class="dot"></span> ' + String(health.phoneNumber).replace(/</g, '&lt;')
-        : '<span class="dot"></span> WhatsApp online';
-    } else {
-      waPill.className = 'pill warn'; waPill.innerHTML = '<span class="dot"></span> WhatsApp offline';
-    }
+  const online = isWhatsAppOnline(health);
+  if (online) {
+    waPill.className = 'pill ok';
+    waPill.innerHTML = health.phoneNumber
+      ? '<span class="dot"></span> ' + String(health.phoneNumber).replace(/</g, '&lt;')
+      : '<span class="dot"></span> WhatsApp online';
+  } else {
+    waPill.className = 'pill warn';
+    waPill.innerHTML = '<span class="dot"></span> WhatsApp offline';
   }
-  if (!health) { banner.style.display = 'none'; return; }
-  if (health.whatsappConnected && health.linked && health.updatesGroupConfigured) {
-    banner.className = 'ok'; banner.style.display = 'block';
+  banner.style.display = 'block';
+  if (online) {
+    banner.className = 'ok';
     banner.textContent = 'All systems online · Sheets on dashboard + Updates group nightly · No personal DMs';
     return;
   }
-  banner.className = ''; banner.style.display = 'block';
+  banner.className = '';
   const parts = [];
   if (!health.linked) parts.push('WhatsApp not linked — open Settings');
   else if (!health.whatsappConnected) parts.push('WhatsApp reconnecting…');
   if (!health.updatesGroupConfigured) parts.push('UPDATES_GROUP_JID missing');
-  banner.innerHTML = parts.join(' · ');
+  banner.textContent = parts.join(' · ');
 }
 
 function renderPulse(data) {
@@ -689,25 +695,22 @@ async function refreshQr() {
     applyHealth(health);
     if (health.whatsappRequired === false) {
       status.textContent = 'Not needed in dashboard mode';
-      frame.innerHTML = '<p class="empty" style="padding:16px;font-size:13px">WhatsApp is optional.<br>Use the Overview tab to paste staff updates.</p>';
+      frame.innerHTML = frameNote('WhatsApp is optional.<br>Use the Overview tab to paste staff updates.');
       return;
     }
     if (health.whatsappConnected && health.linked) {
       const phone = health.phoneNumber ? String(health.phoneNumber) : '';
-      status.textContent = phone ? ('Connected · ' + phone) : 'Connected';
-      frame.innerHTML = phone
-        ? '<p class="empty" style="padding:16px;font-size:13px">Linked as <strong>' + phone.replace(/</g, '&lt;') + '</strong>.<br>Log out on phone to swap numbers.</p>'
-        : '<p class="empty" style="padding:16px;font-size:13px">Linked.<br>Log out on phone to swap numbers.</p>';
+      status.textContent = phone ? 'Connected · ' + phone : 'Connected';
+      frame.innerHTML = frameNote(phone
+        ? 'Linked as <strong>' + phone.replace(/</g, '&lt;') + '</strong>.<br>Log out on phone to swap numbers.'
+        : 'Linked.<br>Log out on phone to swap numbers.');
       return;
     }
     status.textContent = health.linked ? 'Reconnecting…' : 'Scan with WhatsApp → Linked Devices';
     const qrRes = await fetch('/api/qr');
-    if (qrRes.ok) {
-      const data = await qrRes.json();
-      frame.innerHTML = '<img alt="WhatsApp QR" src="' + data.qr + '">';
-    } else {
-      frame.innerHTML = '<p class="empty" style="padding:16px;font-size:13px">No QR yet — wait and Refresh.</p>';
-    }
+    frame.innerHTML = qrRes.ok
+      ? '<img alt="WhatsApp QR" src="' + (await qrRes.json()).qr + '">'
+      : frameNote('No QR yet — wait and Refresh.');
   } catch {
     status.textContent = 'Bot not reachable';
     frame.innerHTML = '<p class="empty">Waiting…</p>';
@@ -726,29 +729,25 @@ async function loadOverview() {
         ? 'Local Q&A'
         : 'Read-only Q&A';
     applyHealth(data.health);
-    const manualPanel = el('manual-updates-panel');
-    if (manualPanel) manualPanel.classList.toggle('hidden', !data.manualUpdatesEnabled);
-    const manualHelp = el('manual-updates-help');
-    if (manualHelp && data.inputMode === 'dashboard') {
-      manualHelp.textContent = 'Copy the exact staff message and paste it here. Clear updates apply safely; anything uncertain goes to Review for a human decision.';
+    el('manual-updates-panel').classList.toggle('hidden', !data.manualUpdatesEnabled);
+    if (data.inputMode === 'dashboard') {
+      el('manual-updates-help').textContent = 'Copy the exact staff message and paste it here. Clear updates apply safely; anything uncertain goes to Review for a human decision.';
     }
     renderPulse(data);
-    const accents = ['var(--brand)', 'var(--accent)', 'var(--gold)', 'var(--ok)', 'var(--accent-2)', 'var(--ink-soft)'];
-    const icons = ['◆', '◇', '₹', '↻', '⚑', '◷'];
-    const items = [
-      ['Deliveries today', data.today.count, zoneBars(data.today.byZone, false), icons[0]],
-      ['Deliveries tomorrow', data.tomorrow.count, rupees(data.tomorrow.revenue) + ' revenue', icons[1]],
-      ['Pending collections', rupees(data.pendingCollections), 'across active subs', icons[2]],
-      ['Renewals due', data.renewalsDue, 'cycles to chase', icons[3]],
-      ['Needs review', data.reviewCount, 'unclear group messages', icons[4]],
-      ['Staged updates', data.stagedUpdates, 'awaiting nightly run', icons[5]]
+    const cards = [
+      ['◆', 'var(--brand)', 'Deliveries today', data.today.count, zoneBars(data.today.byZone, false)],
+      ['◇', 'var(--accent)', 'Deliveries tomorrow', data.tomorrow.count, rupees(data.tomorrow.revenue) + ' revenue'],
+      ['₹', 'var(--gold)', 'Pending collections', rupees(data.pendingCollections), 'across active subs'],
+      ['↻', 'var(--ok)', 'Renewals due', data.renewalsDue, 'cycles to chase'],
+      ['⚑', 'var(--accent-2)', 'Needs review', data.reviewCount, 'unclear group messages'],
+      ['◷', 'var(--ink-soft)', 'Staged updates', data.stagedUpdates, 'awaiting nightly run']
     ];
-    el('overview-cards').innerHTML = items.map((item, i) =>
-      '<div class="card" style="--card-accent:' + accents[i % accents.length] + '">' +
-        '<div class="icon">' + item[3] + '</div>' +
-        '<div class="label">' + item[0] + '</div>' +
-        '<div class="value">' + item[1] + '</div>' +
-        '<div class="hint">' + item[2] + '</div></div>'
+    el('overview-cards').innerHTML = cards.map(([icon, accent, label, value, hint]) =>
+      '<div class="card" style="--card-accent:' + accent + '">' +
+        '<div class="icon">' + icon + '</div>' +
+        '<div class="label">' + label + '</div>' +
+        '<div class="value">' + value + '</div>' +
+        '<div class="hint">' + hint + '</div></div>'
     ).join('');
     const badge = el('review-badge');
     badge.textContent = data.reviewCount;
@@ -774,12 +773,10 @@ el('deliveries-refresh').onclick = loadDeliveries;
 
 async function downloadSheet(date) {
   try {
-    const url = '/api/sheet' + (date ? '?date=' + encodeURIComponent(date) : '');
-    const response = await fetch(url);
+    const response = await fetch('/api/sheet' + (date ? '?date=' + encodeURIComponent(date) : ''));
     if (!response.ok) {
-      let msg = 'Sheet download failed';
-      try { msg = (await response.json()).error || msg; } catch {}
-      toast(msg); return;
+      toast(await readError(response, 'Sheet download failed'));
+      return;
     }
     const blob = await response.blob();
     const a = document.createElement('a');
@@ -905,26 +902,28 @@ export const LINK_HTML = `<!DOCTYPE html>
     <a class="btn" href="/">Open owner console</a>
   </div>
 <script>
+const el = id => document.getElementById(id);
+
 async function refresh() {
   try {
     const health = await fetch('/api/health').then(r => r.json());
-    const status = document.getElementById('status');
+    const status = el('status');
     if (health.whatsappConnected && health.linked) {
       const phone = health.phoneNumber ? String(health.phoneNumber) : '';
-      status.textContent = phone ? ('Connected · ' + phone) : 'Connected';
-      document.getElementById('qr').innerHTML = phone
+      status.textContent = phone ? 'Connected · ' + phone : 'Connected';
+      el('qr').innerHTML = phone
         ? '<p>Linked as <strong>' + phone.replace(/</g, '&lt;') + '</strong></p>'
         : '<p>WhatsApp is linked.</p>';
       return;
     }
     status.textContent = health.linked ? 'Reconnecting…' : 'Scan the QR';
     const qrRes = await fetch('/api/qr');
-    if (qrRes.ok) {
-      document.getElementById('qr').innerHTML = '<img alt="QR" src="' + (await qrRes.json()).qr + '">';
-    } else {
-      document.getElementById('qr').innerHTML = '<p>No QR yet — wait a few seconds.</p>';
-    }
-  } catch { document.getElementById('status').textContent = 'Bot not reachable'; }
+    el('qr').innerHTML = qrRes.ok
+      ? '<img alt="QR" src="' + (await qrRes.json()).qr + '">'
+      : '<p>No QR yet — wait a few seconds.</p>';
+  } catch {
+    el('status').textContent = 'Bot not reachable';
+  }
 }
 refresh();
 setInterval(refresh, 3000);

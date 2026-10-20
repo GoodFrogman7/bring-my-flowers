@@ -22,20 +22,19 @@ import {
 import logger from '../utils/logger';
 
 /**
- * Owner dashboard: deliveries, pending collections, the manual-review queue,
+ * Owner console: deliveries, pending collections, the manual-review queue,
  * pasted update intake, sheet downloads, optional WhatsApp link/status, and a
  * chat box wired to the same Q&A chain as the WhatsApp group.
  *
- * Binds to 127.0.0.1 only by default. Setting CONSOLE_PASSWORD opts into
- * binding on the LAN instead (so it's reachable from a phone on the same
- * WiFi, installable as a home-screen app) — every route then requires a
- * password-gated session cookie first.
+ * Binds to 127.0.0.1 only by default. Setting CONSOLE_PASSWORD binds the LAN
+ * instead (reachable from a phone on the same WiFi) and requires a
+ * password-gated session cookie on every route.
  */
 
 export interface DashboardOptions {
   db: BusinessDb;
   answer: (question: string, today: string) => Promise<string>;
-  /** Prefer this when available — includes answer mode chip. */
+  /** Preferred when set: its result includes the answer mode shown in the chat. */
   answerDetailed?: (question: string, today: string) => Promise<{ answer: string; mode: string }>;
   port: number;
   delSheetDir?: string;
@@ -60,6 +59,15 @@ const DASHBOARD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
   <circle cx="64" cy="62" r="8" fill="#c45c6a"/>
 </svg>`;
 
+const SESSION_COOKIE = 'bmf_session';
+const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+// The login page and the PWA metadata it links to must load before sign-in.
+const PUBLIC_PATHS = new Set(['/login', '/api/login', '/icon.svg', '/manifest.webmanifest']);
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_UPDATE_CHARS = 12000;
+// Network interfaces that never carry phone traffic.
+const VIRTUAL_INTERFACE = /vEthernet|Loopback|WSL|Virtual|Hyper-V|Docker/i;
+
 function suggestedAction(classification: string, reason: string): string {
   const r = reason.toLowerCase();
   if (r.includes('ambiguous')) return 'Pick the correct customer in your Master sheet / WhatsApp Updates, then mark handled.';
@@ -72,6 +80,37 @@ function suggestedAction(classification: string, reason: string): string {
   return 'Handle in the Updates group or Master sheet, then mark handled.';
 }
 
+function parseCookies(header = ''): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i === -1) continue;
+    const key = part.slice(0, i).trim();
+    if (key) out[key] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function sendError(res: express.Response, status: number, error: string): void {
+  res.status(status).json({ error });
+}
+
+function sendHtml(html: string): express.RequestHandler {
+  return (_req, res) => {
+    res.type('html').send(html);
+  };
+}
+
+function dateParam(req: express.Request): string | null {
+  const value = String(req.query.date);
+  return ISO_DATE.test(value) ? value : null;
+}
+
+// Collect is '' when nothing is owed; totals and JSON both treat that as zero.
+function collectAmount(collect: number | ''): number {
+  return collect === '' ? 0 : collect;
+}
+
 export function startDashboard(options: DashboardOptions): http.Server {
   const { db, answer } = options;
   const today = options.today ?? todayIST;
@@ -79,54 +118,32 @@ export function startDashboard(options: DashboardOptions): http.Server {
   const sessionPath = options.sessionPath ?? './sessions';
   const inputMode = options.inputMode ?? 'whatsapp';
   const whatsappRequired = inputMode !== 'dashboard';
+  const scalar = (sql: string): number => (db.prepare(sql).get() as { n: number }).n;
   let manualApplyInFlight = false;
 
   const app = express();
   app.use(express.json());
 
-  // Opt-in LAN/mobile access. Without CONSOLE_PASSWORD set, behavior is
-  // unchanged (127.0.0.1 only, no login) — this never weakens the default.
+  // Without CONSOLE_PASSWORD the console stays on 127.0.0.1 with no login.
   const consolePassword = (process.env.CONSOLE_PASSWORD || '').trim();
   const mobileAccessEnabled = consolePassword.length > 0;
   const sessions = new Set<string>();
-  const SESSION_COOKIE = 'bmf_session';
-
-  const parseCookies = (header?: string): Record<string, string> => {
-    const out: Record<string, string> = {};
-    (header || '').split(';').forEach(part => {
-      const i = part.indexOf('=');
-      if (i === -1) return;
-      const key = part.slice(0, i).trim();
-      if (key) out[key] = decodeURIComponent(part.slice(i + 1).trim());
-    });
-    return out;
-  };
 
   if (mobileAccessEnabled) {
-    app.get('/login', (_req, res) => {
-      res.type('html').send(LOGIN_HTML);
-    });
+    app.get('/login', sendHtml(LOGIN_HTML));
     app.post('/api/login', (req, res) => {
       const password = String(req.body?.password || '');
-      if (password !== consolePassword) {
-        return res.status(401).json({ error: 'Wrong password' });
-      }
+      if (password !== consolePassword) return sendError(res, 401, 'Wrong password');
       const token = crypto.randomBytes(24).toString('hex');
       sessions.add(token);
-      res.cookie(SESSION_COOKIE, token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        maxAge: 90 * 24 * 60 * 60 * 1000
-      });
+      res.cookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', maxAge: SESSION_MAX_AGE_MS });
       res.json({ ok: true });
     });
     app.use((req, res, next) => {
-      if (req.path === '/login' || req.path === '/api/login' || req.path === '/icon.svg' || req.path === '/manifest.webmanifest') {
-        return next();
-      }
+      if (PUBLIC_PATHS.has(req.path)) return next();
       const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
       if (token && sessions.has(token)) return next();
-      if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Not signed in' });
+      if (req.path.startsWith('/api/')) return sendError(res, 401, 'Not signed in');
       return res.redirect('/login');
     });
   }
@@ -157,17 +174,9 @@ export function startDashboard(options: DashboardOptions): http.Server {
     };
   };
 
-  app.get('/', (_req, res) => {
-    res.type('html').send(DASHBOARD_HTML);
-  });
-
-  app.get('/link', (_req, res) => {
-    res.type('html').send(LINK_HTML);
-  });
-
-  app.get('/architecture', (_req, res) => {
-    res.type('html').send(ARCHITECTURE_HTML);
-  });
+  app.get('/', sendHtml(DASHBOARD_HTML));
+  app.get('/link', sendHtml(LINK_HTML));
+  app.get('/architecture', sendHtml(ARCHITECTURE_HTML));
 
   app.use('/assets', express.static(path.resolve('docs/assets')));
 
@@ -193,44 +202,35 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.post('/api/updates', (req, res) => {
-    if (!options.manualUpdates) {
-      res.status(404).json({ error: 'Manual updates are not enabled.' });
-      return;
-    }
+    const manualUpdates = options.manualUpdates;
+    if (!manualUpdates) return sendError(res, 404, 'Manual updates are not enabled.');
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text) {
-      res.status(400).json({ error: 'Paste an update before saving it.' });
-      return;
-    }
-    if (text.length > 12000) {
-      res.status(400).json({ error: 'That update is too long. Split it into smaller messages.' });
-      return;
+    if (!text) return sendError(res, 400, 'Paste an update before saving it.');
+    if (text.length > MAX_UPDATE_CHARS) {
+      return sendError(res, 400, 'That update is too long. Split it into smaller messages.');
     }
     try {
-      const id = options.manualUpdates.stage(text);
+      const id = manualUpdates.stage(text);
       res.status(201).json({ staged: true, id });
     } catch (error) {
       logger.error({ error }, 'Manual update staging failed');
-      res.status(500).json({ error: 'Could not save the update â€” check the logs.' });
+      sendError(res, 500, 'Could not save the update â€” check the logs.');
     }
   });
 
   app.post('/api/updates/apply', async (_req, res) => {
-    if (!options.manualUpdates) {
-      res.status(404).json({ error: 'Manual updates are not enabled.' });
-      return;
-    }
+    const manualUpdates = options.manualUpdates;
+    if (!manualUpdates) return sendError(res, 404, 'Manual updates are not enabled.');
     if (manualApplyInFlight) {
-      res.status(409).json({ error: 'An update run is already in progress. Wait a moment and refresh.' });
-      return;
+      return sendError(res, 409, 'An update run is already in progress. Wait a moment and refresh.');
     }
     manualApplyInFlight = true;
     try {
-      const result = await options.manualUpdates.apply();
+      const result = await manualUpdates.apply();
       res.json({ ...result, summary: formatGroupSummary(result, today()) });
     } catch (error) {
       logger.error({ error }, 'Manual update apply failed');
-      res.status(500).json({ error: 'Could not apply updates â€” check the logs.' });
+      sendError(res, 500, 'Could not apply updates â€” check the logs.');
     } finally {
       manualApplyInFlight = false;
     }
@@ -239,15 +239,14 @@ export function startDashboard(options: DashboardOptions): http.Server {
   app.get('/api/qr', async (_req, res) => {
     const wa = options.getWhatsAppHealth?.();
     if (!wa?.latestQr) {
-      res.status(404).json({ error: 'No QR available — WhatsApp may already be linked, or the bot is still starting.' });
-      return;
+      return sendError(res, 404, 'No QR available — WhatsApp may already be linked, or the bot is still starting.');
     }
     try {
       const dataUrl = await QRCode.toDataURL(wa.latestQr, { width: 320, margin: 2 });
       res.json({ qr: dataUrl, connected: wa.connected, linked: wa.linked });
     } catch (error) {
       logger.error({ error }, 'QR render failed');
-      res.status(500).json({ error: 'Could not render QR' });
+      sendError(res, 500, 'Could not render QR');
     }
   });
 
@@ -256,29 +255,29 @@ export function startDashboard(options: DashboardOptions): http.Server {
     const summarize = (date: string) => {
       const rows = dueRows(db, date);
       const byZone: Record<string, number> = {};
-      for (const row of rows) byZone[row.zone || '?'] = (byZone[row.zone || '?'] ?? 0) + 1;
+      for (const row of rows) {
+        const zone = row.zone || '?';
+        byZone[zone] = (byZone[zone] ?? 0) + 1;
+      }
       return {
         date,
         count: rows.length,
         revenue: rows.reduce((sum, row) => sum + row.revenue, 0),
-        collect: rows.reduce((sum, row) => sum + (row.collect === '' ? 0 : row.collect), 0),
+        collect: rows.reduce((sum, row) => sum + collectAmount(row.collect), 0),
         byZone
       };
     };
-    const pendingTotal = (db.prepare(`
-      SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
+    const pendingTotal = scalar(`
+      SELECT COALESCE(SUM(cy.collect), 0) AS n FROM cycles cy
       JOIN subscriptions s ON cy.subscription_id = s.id
       WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-    `).get() as { total: number }).total;
-    const reviewCount = (db.prepare(`
+    `);
+    const reviewCount = scalar(`
       SELECT COUNT(*) AS n FROM group_update_log WHERE escalated = 1 AND resolved_at IS NULL
-    `).get() as { n: number }).n;
-    const staged = (db.prepare(`
-      SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL
-    `).get() as { n: number }).n;
-    const customerCount = (db.prepare(`SELECT COUNT(*) AS n FROM customers`).get() as { n: number }).n;
-    const activeSubs = (db.prepare(`SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'ACTIVE'`).get() as { n: number }).n;
-    const health = buildHealth();
+    `);
+    const staged = scalar(`SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL`);
+    const customerCount = scalar(`SELECT COUNT(*) AS n FROM customers`);
+    const activeSubs = scalar(`SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'ACTIVE'`);
     res.json({
       today: summarize(now),
       tomorrow: summarize(addDays(now, 1)),
@@ -292,12 +291,12 @@ export function startDashboard(options: DashboardOptions): http.Server {
       inputMode,
       whatsappRequired,
       manualUpdatesEnabled: Boolean(options.manualUpdates),
-      health
+      health: buildHealth()
     });
   });
 
   app.get('/api/deliveries', (req, res) => {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today();
+    const date = dateParam(req) ?? today();
     const rows = dueRows(db, date);
     res.json({
       date,
@@ -308,7 +307,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
         timeSlot: row.timeSlot,
         package: row.packageName,
         revenue: row.revenue,
-        collect: row.collect === '' ? 0 : row.collect
+        collect: collectAmount(row.collect)
       }))
     });
   });
@@ -352,10 +351,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
 
   app.post('/api/review/:id/resolve', (req, res) => {
     const id = parseInt(req.params.id, 10);
-    if (!Number.isFinite(id)) {
-      res.status(400).json({ error: 'invalid id' });
-      return;
-    }
+    if (!Number.isFinite(id)) return sendError(res, 400, 'invalid id');
     const result = db.prepare(`
       UPDATE group_update_log SET resolved_at = ? WHERE id = ? AND escalated = 1 AND resolved_at IS NULL
     `).run(new Date().toISOString(), id);
@@ -364,32 +360,29 @@ export function startDashboard(options: DashboardOptions): http.Server {
 
   app.post('/api/chat', async (req, res) => {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (!question) {
-      res.status(400).json({ error: 'question is required' });
-      return;
-    }
+    if (!question) return sendError(res, 400, 'question is required');
     try {
       if (options.answerDetailed) {
-        const result = await options.answerDetailed(question, today());
-        res.json(result);
+        res.json(await options.answerDetailed(question, today()));
         return;
       }
       res.json({ answer: await answer(question, today()), mode: 'unknown' });
     } catch (error) {
       logger.error({ error, question }, 'Dashboard chat failed');
-      res.status(500).json({ error: 'Answering failed — check the logs.' });
+      sendError(res, 500, 'Answering failed — check the logs.');
     }
   });
 
   app.get('/api/sheet', (req, res) => {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : addDays(today(), 1);
+    const date = dateParam(req) ?? addDays(today(), 1);
+    const fileName = `del-sheet-${date}.xlsx`;
     try {
-      const outPath = path.resolve(delSheetDir, `del-sheet-${date}.xlsx`);
+      const outPath = path.resolve(delSheetDir, fileName);
       writeDelSheetDetailed(db, date, outPath);
-      res.download(outPath, `del-sheet-${date}.xlsx`);
+      res.download(outPath, fileName);
     } catch (error) {
       logger.error({ error, date }, 'Dashboard sheet generation failed');
-      res.status(500).json({ error: 'Sheet generation failed — check the logs or close the open Excel file.' });
+      sendError(res, 500, 'Sheet generation failed — check the logs or close the open Excel file.');
     }
   });
 
@@ -397,27 +390,27 @@ export function startDashboard(options: DashboardOptions): http.Server {
   server.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code === 'EADDRINUSE') {
       logger.error({ port: options.port }, `Dashboard port ${options.port} is already in use — close the other process and restart`);
-      console.error(`\n❌ Port ${options.port} is busy. Close the other Bring My Flowers window and try again.\n`);
+      console.error(`\nPort ${options.port} is busy. Close the other Bring My Flowers window and try again.\n`);
       process.exit(1);
     }
     logger.error({ error }, 'Dashboard server error');
   });
   const bindHost = mobileAccessEnabled ? '0.0.0.0' : '127.0.0.1';
   server.listen(options.port, bindHost, () => {
-    logger.info({ port: options.port }, `✓ Owner dashboard at http://localhost:${options.port}`);
-    if (mobileAccessEnabled) {
-      const lanIps = Object.entries(os.networkInterfaces())
-        .filter(([name]) => !/vEthernet|Loopback|WSL|Virtual|Hyper-V|Docker/i.test(name))
-        .flatMap(([, addrs]) => addrs ?? [])
-        .filter((i): i is os.NetworkInterfaceInfo => !!i && i.family === 'IPv4' && !i.internal)
-        .map(i => i.address);
-      for (const ip of lanIps) {
-        logger.info({ url: `http://${ip}:${options.port}` }, '✓ Reachable on your phone (same WiFi) at');
-        console.log(`📱 On your phone (same WiFi): http://${ip}:${options.port}`);
-      }
-      if (lanIps.length === 0) {
-        logger.warn('CONSOLE_PASSWORD is set but no LAN IPv4 address was found — phone access may not work');
-      }
+    logger.info({ port: options.port }, `Owner dashboard at http://localhost:${options.port}`);
+    if (!mobileAccessEnabled) return;
+    const lanIps = Object.entries(os.networkInterfaces())
+      .filter(([name]) => !VIRTUAL_INTERFACE.test(name))
+      .flatMap(([, addrs]) => addrs ?? [])
+      .filter(i => i.family === 'IPv4' && !i.internal)
+      .map(i => i.address);
+    for (const ip of lanIps) {
+      const url = `http://${ip}:${options.port}`;
+      logger.info({ url }, 'Reachable on your phone (same WiFi)');
+      console.log(`On your phone (same WiFi): ${url}`);
+    }
+    if (lanIps.length === 0) {
+      logger.warn('CONSOLE_PASSWORD is set but no LAN IPv4 address was found — phone access may not work');
     }
   });
   return server;
