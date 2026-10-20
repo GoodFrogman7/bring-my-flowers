@@ -255,9 +255,29 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     vi.unstubAllEnvs();
   });
 
-  it('defaults: group sheet on, owner DM off', () => {
+  it('defaults: group sheet paused, owner DM off', () => {
     expect(ownerSheetDmEnabled({})).toBe(false);
-    expect(groupSheetSendEnabled({})).toBe(true);
+    expect(groupSheetSendEnabled({})).toBe(false);
+    expect(groupSheetSendEnabled({ GROUP_SHEET_SEND: '1' })).toBe(false);
+  });
+
+  it('defaults to sending the group sheet once the pause is lifted', () => {
+    expect(groupSheetSendEnabled({}, false)).toBe(true);
+    expect(groupSheetSendEnabled({ GROUP_SHEET_SEND: '0' }, false)).toBe(false);
+  });
+
+  it('never posts the sheet to the group while sheets are paused, even with GROUP_SHEET_SEND=1', async () => {
+    vi.stubEnv('GROUP_SHEET_SEND', '1');
+    const sender = new FakeSender();
+
+    const scheduler = new GroupUpdatesScheduler({
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY
+    });
+    const result = await scheduler.runOnce();
+
+    expect(sender.documents).toHaveLength(0);
+    expect(sender.sent).toHaveLength(0);
+    expect(fs.existsSync(result.sheetPath)).toBe(true);
   });
 
   it('posts sheet to the Updates group by default but never DMs the owner', async () => {
@@ -266,7 +286,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
     });
     await scheduler.runOnce();
 
@@ -282,7 +302,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
     });
     await scheduler.runOnce();
 
@@ -296,7 +316,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
     });
     await scheduler.runOnce();
 

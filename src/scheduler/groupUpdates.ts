@@ -3,7 +3,7 @@ import { BusinessDb } from '../business/db';
 import { MessageSender } from '../bot/messageSender';
 import { OllamaClient } from '../llm/ollama';
 import { processGroupMessages, formatGroupSummary } from '../business/groupUpdates';
-import { writeDelSheetDetailed } from '../business/delSheet';
+import { GROUP_SHEETS_PAUSED, writeDelSheetDetailed } from '../business/delSheet';
 import { autoRenewDueSubscriptions, flagDormantForReview } from '../business/renewal';
 import { todayIST, addDays, BUSINESS_TZ, cronFor } from '../business/dates';
 import { envFlag } from '../utils/config';
@@ -22,6 +22,8 @@ export interface GroupUpdatesOptions {
   processTime?: string;
   /** Owner numbers for personal sheet DMs. Only used when OWNER_SHEET_DM=1. */
   ownerDm?: string[];
+  /** Overrides GROUP_SHEETS_PAUSED (tests). */
+  groupSheetsPaused?: boolean;
   /** Business date as YYYY-MM-DD. Defaults to today in IST. */
   today?: () => string;
 }
@@ -45,10 +47,14 @@ export function ownerSheetDmEnabled(env: NodeJS.ProcessEnv = process.env): boole
 }
 
 /**
- * Auto-posting the .xlsx into the Updates group is on by default (staff pull
- * from the group; owner uses the dashboard). Set GROUP_SHEET_SEND=0 to disable.
+ * Whether the nightly .xlsx is posted to the Updates group. Unless paused,
+ * on by default; GROUP_SHEET_SEND=0 turns it off.
  */
-export function groupSheetSendEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+export function groupSheetSendEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+  paused: boolean = GROUP_SHEETS_PAUSED
+): boolean {
+  if (paused) return false;
   return env.GROUP_SHEET_SEND === undefined || envFlag(env.GROUP_SHEET_SEND);
 }
 
@@ -91,6 +97,8 @@ export class GroupUpdatesScheduler {
 
   async runOnce(): Promise<BusinessOpsRunResult> {
     const { db, sender, groupJid, ollama, delSheetDir, ownerDm } = this.options;
+    const groupSheetSend = Boolean(sender && groupJid) &&
+      groupSheetSendEnabled(process.env, this.options.groupSheetsPaused ?? GROUP_SHEETS_PAUSED);
     const today = this.today();
     const tomorrow = addDays(today, 1);
 
@@ -117,7 +125,7 @@ export class GroupUpdatesScheduler {
       await sender.sendMessage(groupJid, formatGroupSummary(result, today));
     }
 
-    if (sender && groupJid && groupSheetSendEnabled()) {
+    if (sender && groupJid && groupSheetSend) {
       if (sender.sendDocument) {
         const sent = await sender.sendDocument(groupJid, outPath, caption);
         if (!sent) await sender.sendMessage(groupJid, `${caption}\n(file send failed — saved at ${outPath})`);
@@ -141,7 +149,7 @@ export class GroupUpdatesScheduler {
       autoRenewFlagged: renewal.flagged.length,
       sheetRows: sheet.rows,
       sheetPath: outPath,
-      groupSheetSend: Boolean(sender && groupJid) && groupSheetSendEnabled(),
+      groupSheetSend,
       groupNightlySummary: Boolean(sender && groupJid) && groupNightlySummaryEnabled(),
       ownerDm: dmOwners.length
     }, 'Group updates run complete (sheet on disk for dashboard)');

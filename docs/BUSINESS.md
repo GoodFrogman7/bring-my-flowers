@@ -196,10 +196,11 @@ updates, run the renewal/review engine, and generate the Excel delivery sheet.
 
 - Every message is read and staged for the nightly parser.
 - The bot **only replies when called**: `Bot, …`, `Flower Bot, …`, or `BMF, …`.
-- `Bot, send sheet` fetches the `.xlsx` on demand.
+- `Bot, send sheet` applies pending updates and fetches the `.xlsx` on demand.
 - Nightly run writes the sheet for the dashboard and also posts the `.xlsx` to
   the Updates group (`GROUP_SHEET_SEND=0` turns that off). The nightly text
   summary stays off unless `GROUP_NIGHTLY_SUMMARY=1`.
+- Sheets are currently **paused** for the WhatsApp group (`GROUP_SHEETS_PAUSED` in `src/business/delSheet.ts`) until generated sheets match the team's sheets on 95% of rows; while paused, nothing is posted regardless of `GROUP_SHEET_SEND`.
 - Personal chats are ignored. Owner sheet DMs stay off unless `OWNER_SHEET_DM=1`.
 
 **Answer quality (degradation chain, safest first):**

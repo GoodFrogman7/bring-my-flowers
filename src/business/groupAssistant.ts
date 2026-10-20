@@ -10,7 +10,7 @@ import {
   matchVerbFirst,
   findCustomersByName
 } from './groupUpdates';
-import { DelSheetRow, dueRows, writeDelSheetDetailed } from './delSheet';
+import { DelSheetRow, dueRows, GROUP_SHEETS_PAUSED, writeDelSheetDetailed } from './delSheet';
 import { buildProcurement, loadFlowers } from './assignment';
 import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
@@ -244,6 +244,8 @@ export interface GroupAssistantOptions {
   provider?: LLMProvider;
   delSheetDir?: string;
   today?: () => string;
+  /** Overrides GROUP_SHEETS_PAUSED (tests). */
+  groupSheetsPaused?: boolean;
 }
 
 export class GroupAssistant {
@@ -349,7 +351,9 @@ export class GroupAssistant {
 
       const caption = `📋 Delivery sheet for ${date} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
         (sheet.manual.length > 0 ? `, ${sheet.manual.length} manual (see Procurement tab)` : '');
-      if (sender.sendDocument) {
+      if (this.options.groupSheetsPaused ?? GROUP_SHEETS_PAUSED) {
+        await sender.sendMessage(groupJid, `📋 Delivery sheet for ${date} is ready on the owner dashboard (${sheet.rows} rows). Sheets are not posted in this group for now.`);
+      } else if (sender.sendDocument) {
         const sent = await sender.sendDocument(groupJid, outPath, caption);
         if (!sent) await sender.sendMessage(groupJid, `${caption}\n(⚠️ file send failed — it is saved at ${outPath})`);
       } else {

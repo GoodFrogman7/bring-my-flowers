@@ -158,7 +158,7 @@ describe('GroupAssistant.handle', () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
       db, sender, groupJid: 'g@g.us',
-      delSheetDir: SHEET_DIR, today: () => TODAY
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
@@ -170,5 +170,22 @@ describe('GroupAssistant.handle', () => {
     expect(sender.sent.some(m => m.message.includes('Updates processed'))).toBe(true);
     expect(sender.documents).toHaveLength(1);
     expect(sender.documents[0].filePath).toContain(`del-sheet-${TODAY}.xlsx`);
+  });
+
+  it('while sheets are paused, applies updates and points to the dashboard instead of posting the file', async () => {
+    const sender = new FakeSender();
+    const assistant = new GroupAssistant({
+      db, sender, groupJid: 'g@g.us',
+      delSheetDir: SHEET_DIR, today: () => TODAY
+    });
+
+    await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
+    await assistant.handle('919999999999', 'Bot, send sheet for today');
+
+    const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '100'`).get() as { status: string }).status;
+    expect(status).toBe('HOLD');
+    expect(sender.documents).toHaveLength(0);
+    expect(sender.sent.some(m => m.message.includes('ready on the owner dashboard'))).toBe(true);
+    expect(fs.existsSync(`${SHEET_DIR}/del-sheet-${TODAY}.xlsx`)).toBe(true);
   });
 });
