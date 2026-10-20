@@ -1,6 +1,9 @@
 import { BusinessDb } from './db';
 import { Instruction } from './instructions';
-import { addDays, cycleDates, nextWeekdayAfter, remarkStamp, weekdayIndex, weekdayLabel, weekdayOf, ordinal } from './dates';
+import { addDays, cycleDates, nextWeekdayAfter, weekdayIndex, weekdayLabel, weekdayOf, ordinal } from './dates';
+import { primaryPhone } from './parse';
+import { appendRemark } from './remarks';
+import { createNextCycle } from './renewal';
 import logger from '../utils/logger';
 
 /**
@@ -45,7 +48,7 @@ interface DeliveryRow {
   collect: number;
 }
 
-const SIGNOFF = ' 🌸';
+export const SIGNOFF = ' 🌸';
 
 /** Last-10-digit phone match against the '//'-separated phones column. */
 export function findCustomerByPhone(db: BusinessDb, rawPhone: string): CustomerRecord | null {
@@ -90,18 +93,6 @@ function effectiveDate(delivery: DeliveryRow): string {
 }
 
 /** First of the '//'-separated phones. */
-function primaryPhone(phones: string): string {
-  return phones.split('//')[0];
-}
-
-export function appendRemark(db: BusinessDb, customerId: string, note: string, today: string): void {
-  const stamped = `${note} ${remarkStamp(today)}`;
-  db.prepare(`
-    UPDATE customers SET remarks = CASE WHEN remarks = '' THEN ? ELSE remarks || ' // ' || ? END
-    WHERE id = ?
-  `).run(stamped, stamped, customerId);
-}
-
 function setChangedDate(db: BusinessDb, deliveryId: number, date: string): void {
   db.prepare(`UPDATE deliveries SET changed_date = ? WHERE id = ?`).run(date, deliveryId);
 }
@@ -283,8 +274,6 @@ export function applyInstruction(
     }
 
     case 'RENEW': {
-      // Required lazily: renewal.ts imports appendRemark from this module.
-      const { createNextCycle } = require('./renewal') as typeof import('./renewal');
       const renewal = createNextCycle(db, customer.id, today);
       if (!renewal.ok) {
         appendRemark(db, customer.id, 'Asked to renew', today);

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as XLSX from 'xlsx';
 import { BusinessDb, restrictionsByCustomer } from './db';
-import { deliveryStatusString, PaymentStatus } from './parse';
+import { deliveryStatusString, displayPhones, PaymentStatus } from './parse';
 import { assignFlowers, buildProcurement, loadRecipes, loadFlowers, AssignedItem, FlowerRow, PackRecipe } from './assignment';
 import logger from '../utils/logger';
 
@@ -183,7 +183,7 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
     });
 
     grid.push([
-      row.id, row.name, row.phones.replace(/\/\//g, ' // '), row.address, row.zone,
+      row.id, row.name, displayPhones(row.phones), row.address, row.zone,
       row.day, row.timeSlot, row.pack, row.revenue, row.packageName,
       row.remarks, row.restriction, row.extraInstruction, row.statusString,
       ...pre,

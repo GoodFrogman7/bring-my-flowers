@@ -2,7 +2,9 @@ import { BusinessDb } from './db';
 import { MessageSender } from '../bot/messageSender';
 import { OllamaClient } from '../llm/ollama';
 import { parseInstruction, Instruction } from './instructions';
-import { applyInstruction, findCustomerByPhone, appendRemark, CustomerRecord } from './actions';
+import { applyInstruction, findCustomerByPhone, CustomerRecord, SIGNOFF } from './actions';
+import { appendRemark } from './remarks';
+import { primaryPhone } from './parse';
 import { buildPaymentMessages, renewalsDue } from './paymentRun';
 import { createNextCycle } from './renewal';
 import { writeDelSheetDetailed, dueRows } from './delSheet';
@@ -53,7 +55,7 @@ Reply ONLY with JSON: {"category": "...", "weeks": number|null, "day": "monday-s
 
 /** The customer's reply without its flower sign-off, tagged with the id for staff. */
 function staffReply(reply: string, customerId: string): string {
-  return `${reply.replace(/ 🌸$/, '')} (#${customerId})`;
+  return `${(reply.endsWith(SIGNOFF) ? reply.slice(0, -SIGNOFF.length) : reply)} (#${customerId})`;
 }
 
 export class BusinessMessageHandler {
@@ -307,7 +309,7 @@ export class BusinessMessageHandler {
           : this.db.prepare(`SELECT id, name, zone, phones FROM customers WHERE name LIKE ? LIMIT 8`).all(`%${query}%`)
         ) as Array<{ id: string; name: string; zone: string; phones: string }>;
         if (rows.length === 0) return `No customer matching "${query}".`;
-        return rows.map(row => `#${row.id} ${row.name} — ${row.zone} — ${row.phones.split('//')[0]}`).join('\n');
+        return rows.map(row => `#${row.id} ${row.name} — ${row.zone} — ${primaryPhone(row.phones)}`).join('\n');
       }
 
       case 'customer': {

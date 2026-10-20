@@ -1,6 +1,6 @@
 import { BusinessDb } from './db';
 import { addDays, cycleDates, daysBetween, nextWeekdayAfter, weekdayIndex, weekdayOf } from './dates';
-import { appendRemark } from './actions';
+import { appendRemark } from './remarks';
 import logger from '../utils/logger';
 
 /**

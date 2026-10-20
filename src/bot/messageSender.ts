@@ -19,3 +19,11 @@ export interface MessageSender {
     components?: unknown[]
   ): Promise<boolean>;
 }
+
+/** Send one message to each recipient, a second apart to stay under transport rate limits. */
+export async function sendToEach(sender: MessageSender, recipients: string[], message: string): Promise<void> {
+  for (const recipient of recipients) {
+    await sender.sendMessage(recipient, message);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}

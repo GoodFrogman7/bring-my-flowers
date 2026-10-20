@@ -1,6 +1,6 @@
 import twilio from 'twilio';
 import logger from '../utils/logger';
-import { MessageSender } from './messageSender';
+import { MessageSender, sendToEach } from './messageSender';
 
 export class TwilioWhatsAppBot implements MessageSender {
   private client: twilio.Twilio;
@@ -50,10 +50,7 @@ export class TwilioWhatsAppBot implements MessageSender {
   }
 
   async sendMessageToMultiple(recipients: string[], message: string): Promise<void> {
-    for (const recipient of recipients) {
-      await this.sendMessage(recipient, message);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    await sendToEach(this, recipients, message);
   }
 
   isConnected(): boolean {

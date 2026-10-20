@@ -4,7 +4,7 @@
  * todayIST(), never a bare `new Date()`.
  */
 
-const BUSINESS_TZ = 'Asia/Kolkata';
+export const BUSINESS_TZ = 'Asia/Kolkata';
 const DAY_MS = 86400000;
 const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const ORDINALS = ['0th', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th'];
@@ -12,6 +12,12 @@ const ORDINALS = ['0th', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th',
 /** Parsed as UTC midnight so date arithmetic never depends on the machine's zone. */
 function utcDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
+}
+
+/** Five-field cron expression for a daily run at `time` (HH:mm). */
+export function cronFor(time: string): string {
+  const [hour, minute] = time.split(':').map(Number);
+  return `${minute} ${hour} * * *`;
 }
 
 /** Today's date in IST, YYYY-MM-DD. */

@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 import logger from '../utils/logger';
-import { MessageSender } from './messageSender';
+import { MessageSender, sendToEach } from './messageSender';
 
 interface CloudApiResponse {
   messages?: Array<{ id?: string }>;
@@ -59,10 +59,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   }
 
   async sendMessageToMultiple(recipients: string[], message: string): Promise<void> {
-    for (const recipient of recipients) {
-      await this.sendMessage(recipient, message);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    await sendToEach(this, recipients, message);
   }
 
   isConnected(): boolean {

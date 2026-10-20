@@ -5,8 +5,8 @@ import { OllamaClient } from '../llm/ollama';
 import { processGroupMessages, formatGroupSummary } from '../business/groupUpdates';
 import { writeDelSheetDetailed } from '../business/delSheet';
 import { autoRenewDueSubscriptions, flagDormantForReview } from '../business/renewal';
-import { todayIST, addDays } from '../business/dates';
-import { cronFor, BUSINESS_TIMEZONE } from './dailyOps';
+import { todayIST, addDays, BUSINESS_TZ, cronFor } from '../business/dates';
+import { envFlag } from '../utils/config';
 import logger from '../utils/logger';
 
 export interface GroupUpdatesOptions {
@@ -39,13 +39,9 @@ export interface BusinessOpsRunResult {
   sheetPath: string;
 }
 
-function envFlagOn(raw: string | undefined): boolean {
-  return ['1', 'true', 'yes'].includes((raw ?? '').trim().toLowerCase());
-}
-
 /** Personal sheet DMs are off unless OWNER_SHEET_DM is explicitly enabled. */
 export function ownerSheetDmEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envFlagOn(env.OWNER_SHEET_DM);
+  return envFlag(env.OWNER_SHEET_DM);
 }
 
 /**
@@ -53,7 +49,7 @@ export function ownerSheetDmEnabled(env: NodeJS.ProcessEnv = process.env): boole
  * from the group; owner uses the dashboard). Set GROUP_SHEET_SEND=0 to disable.
  */
 export function groupSheetSendEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.GROUP_SHEET_SEND === undefined || envFlagOn(env.GROUP_SHEET_SEND);
+  return env.GROUP_SHEET_SEND === undefined || envFlag(env.GROUP_SHEET_SEND);
 }
 
 /**
@@ -61,7 +57,7 @@ export function groupSheetSendEnabled(env: NodeJS.ProcessEnv = process.env): boo
  * stays quiet unless invoked. Set GROUP_NIGHTLY_SUMMARY=1 to turn it on.
  */
 export function groupNightlySummaryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envFlagOn(env.GROUP_NIGHTLY_SUMMARY);
+  return envFlag(env.GROUP_NIGHTLY_SUMMARY);
 }
 
 /**
@@ -83,8 +79,8 @@ export class GroupUpdatesScheduler {
     this.job = cron.schedule(cronFor(processTime), async () => {
       logger.info('Group-updates processing triggered');
       await this.runOnce();
-    }, { timezone: BUSINESS_TIMEZONE });
-    logger.info({ processTime, timezone: BUSINESS_TIMEZONE }, 'Group updates scheduler started');
+    }, { timezone: BUSINESS_TZ });
+    logger.info({ processTime, timezone: BUSINESS_TZ }, 'Group updates scheduler started');
   }
 
   stop(): void {

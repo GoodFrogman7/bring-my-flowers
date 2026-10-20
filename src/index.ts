@@ -27,7 +27,7 @@ import { GroupUpdatesScheduler } from './scheduler/groupUpdates';
 import { createCloudProvider } from './llm/provider';
 import { startDashboard } from './dashboard/dashboard';
 import { acquireBusinessLock } from './utils/instanceLock';
-import { loadConfig, ensureDirectories } from './utils/config';
+import { loadConfig, ensureDirectories, envFlag } from './utils/config';
 import logger from './utils/logger';
 
 /**
@@ -82,11 +82,6 @@ function requireEnv(mode: BotMode, names: string[]): string[] {
     process.exit(1);
   }
   return names.map(name => process.env[name]!);
-}
-
-function envFlag(name: string): boolean {
-  const value = (process.env[name] || '').trim().toLowerCase();
-  return value === '1' || value === 'true' || value === 'yes';
 }
 
 function webhookPort(): number {
@@ -336,7 +331,7 @@ async function main() {
     // Business mode needs no local model. Ollama stays out of the process unless a
     // legacy mode or BUSINESS_USE_OLLAMA=1 asks for it, so startup does not depend
     // on a second service.
-    const useOllama = mode !== 'business' || envFlag('BUSINESS_USE_OLLAMA');
+    const useOllama = mode !== 'business' || envFlag(process.env.BUSINESS_USE_OLLAMA);
     const ollamaClient = useOllama
       ? new OllamaClient(config.ollama.endpoint, config.ollama.model, config.ollama.timeout)
       : undefined;

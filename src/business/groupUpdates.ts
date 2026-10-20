@@ -1,6 +1,7 @@
 import { BusinessDb } from './db';
 import { Instruction, isNewOrder, parseTargetDate } from './instructions';
-import { applyInstruction, appendRemark, CustomerRecord } from './actions';
+import { applyInstruction, CustomerRecord } from './actions';
+import { appendRemark } from './remarks';
 import { generateOneOffOrderId } from '../utils/ids';
 import { OllamaClient } from '../llm/ollama';
 import logger from '../utils/logger';

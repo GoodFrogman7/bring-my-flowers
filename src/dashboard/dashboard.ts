@@ -10,6 +10,7 @@ import { dueRows, writeDelSheetDetailed } from '../business/delSheet';
 import { renewalsDue } from '../business/paymentRun';
 import { formatGroupSummary } from '../business/groupUpdates';
 import { addDays, todayIST } from '../business/dates';
+import { primaryPhone } from '../business/parse';
 import { WhatsAppHealth } from '../bot/whatsapp';
 import { DASHBOARD_HTML, LINK_HTML, LOGIN_HTML } from './page';
 import { ARCHITECTURE_HTML } from './architecture';
@@ -322,7 +323,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
       GROUP BY c.id ORDER BY owed DESC LIMIT 25
     `).all() as Array<{ id: string; name: string; zone: string; phones: string; owed: number }>;
     const total = rows.reduce((sum, row) => sum + row.owed, 0);
-    res.json({ total, debtors: rows.map(row => ({ ...row, phones: row.phones.split('//')[0] ?? '' })) });
+    res.json({ total, debtors: rows.map(row => ({ ...row, phones: primaryPhone(row.phones) })) });
   });
 
   app.get('/api/renewals', (_req, res) => {

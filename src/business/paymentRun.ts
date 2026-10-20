@@ -1,6 +1,6 @@
 import { BusinessDb } from './db';
 import { addDays, daysBetween, ordinal, todayIST } from './dates';
-import { PaymentStatus } from './parse';
+import { PaymentStatus, primaryPhone } from './parse';
 
 /**
  * The daily payment-message run, the job the owner's team otherwise does by hand
@@ -33,10 +33,6 @@ interface DueDelivery {
 const NOT_CHASED = new Set<PaymentStatus>(['COMPLIMENTARY', 'IN_PROCESS', 'CANCELLED']);
 
 /** The first number of a '//'-separated phone list. */
-function primaryPhone(phones: string): string {
-  return phones.split('//')[0];
-}
-
 export function buildPaymentMessages(db: BusinessDb, date: string): PaymentMessage[] {
   const rows = db.prepare(`
     SELECT c.id AS customer_id, c.name, c.phones,

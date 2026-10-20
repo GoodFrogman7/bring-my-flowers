@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import logger from '../utils/logger';
 import { Boom } from '@hapi/boom';
-import { MessageSender } from './messageSender';
+import { MessageSender, sendToEach } from './messageSender';
 
 interface IncomingGroupMessageMetadata {
   externalMessageId?: string;
@@ -421,10 +421,7 @@ export class WhatsAppBot implements MessageSender {
   }
 
   async sendMessageToMultiple(recipients: string[], message: string): Promise<void> {
-    for (const recipient of recipients) {
-      await this.sendMessage(recipient, message);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    await sendToEach(this, recipients, message);
   }
 
   isConnected(): boolean {

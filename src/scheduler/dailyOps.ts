@@ -8,10 +8,8 @@ import { responses, formatResponse, Language } from '../i18n/languageDetector';
 import { nextOccurrence } from '../utils/recurrence';
 import { parseItems, displayItems } from '../utils/orderItems';
 import { generateOrderId } from '../utils/ids';
+import { BUSINESS_TZ, cronFor } from '../business/dates';
 import logger from '../utils/logger';
-
-/** The business runs on IST regardless of the host machine's clock. */
-export const BUSINESS_TIMEZONE = 'Asia/Kolkata';
 
 export interface DailyOpsOptions {
   dataStore: DataStore;
@@ -25,12 +23,6 @@ export interface DailyOpsOptions {
   recurringTime?: string;
   /** HH:mm — when customers get "delivery today" reminders. */
   reminderTime?: string;
-}
-
-/** Five-field cron expression for a daily run at `time` (HH:mm). */
-export function cronFor(time: string): string {
-  const [hour, minute] = time.split(':').map(Number);
-  return `${minute} ${hour} * * *`;
 }
 
 /**
@@ -52,14 +44,14 @@ export class DailyOpsScheduler {
     this.jobs.push(cron.schedule(cronFor(recurringTime), async () => {
       logger.info('Recurring-order materialization triggered');
       await this.runRecurringOnce();
-    }, { timezone: BUSINESS_TIMEZONE }));
+    }, { timezone: BUSINESS_TZ }));
 
     this.jobs.push(cron.schedule(cronFor(reminderTime), async () => {
       logger.info('Delivery reminder run triggered');
       await this.runRemindersOnce();
-    }, { timezone: BUSINESS_TIMEZONE }));
+    }, { timezone: BUSINESS_TZ }));
 
-    logger.info({ recurringTime, reminderTime, timezone: BUSINESS_TIMEZONE }, 'Daily ops scheduler started');
+    logger.info({ recurringTime, reminderTime, timezone: BUSINESS_TZ }, 'Daily ops scheduler started');
   }
 
   stop(): void {

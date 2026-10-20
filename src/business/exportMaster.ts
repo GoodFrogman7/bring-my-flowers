@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as XLSX from 'xlsx';
 import { BusinessDb, restrictionsByCustomer } from './db';
+import { displayPhones } from './parse';
 import logger from '../utils/logger';
 
 /**
@@ -100,7 +101,7 @@ export function writeMasterView(db: BusinessDb, outPath: string): number {
 
     grid.push([
       active, cycle.renewal_date, cycle.customer_id, cycle.name, cycle.email,
-      cycle.phones.replace(/\/\//g, ' // '), cycle.address, cycle.zone,
+      displayPhones(cycle.phones), cycle.address, cycle.zone,
       cycle.day, cycle.time_slot, cycle.pack_amount, cycle.per_delivery_revenue,
       cycle.package_name, cycle.payment_mode, PAYMENT_WORDS[cycle.payment_status] ?? cycle.payment_status,
       cycle.collect, cycle.remarks, restrictions.get(cycle.customer_id) ?? '', cycle.extra_instruction,

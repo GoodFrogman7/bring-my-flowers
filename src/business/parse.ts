@@ -22,6 +22,16 @@ export function serialToDate(value: unknown): string {
   return new Date(ms).toISOString().split('T')[0];
 }
 
+/** First number of a '//'-separated phone list. */
+export function primaryPhone(phones: string): string {
+  return phones.split('//')[0];
+}
+
+/** Phone list as the owner's sheets print it: "a // b". */
+export function displayPhones(phones: string): string {
+  return phones.replace(/\/\//g, ' // ');
+}
+
 /** "9802300072 // 9996860…", " 81304 32211", RTL marks → "9802300072//9996860…" */
 export function normalizePhones(raw: unknown): string {
   const parts = String(raw ?? '')

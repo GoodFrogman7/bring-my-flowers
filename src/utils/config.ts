@@ -51,3 +51,7 @@ export function ensureDirectories(config: Config): void {
   }
 }
 
+/** True for 1/true/yes (case-insensitive); anything else, including unset, is false. */
+export function envFlag(value: string | undefined): boolean {
+  return ['1', 'true', 'yes'].includes((value ?? '').trim().toLowerCase());
+}
