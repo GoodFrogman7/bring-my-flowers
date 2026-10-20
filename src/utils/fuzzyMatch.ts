@@ -65,6 +65,8 @@ export function findBestFlowerMatch(
   }
 
   const normalizedSearch = normalizeFlowerName(searchTerm);
+  // An empty term is a substring of every name; it must not match anything.
+  if (!normalizedSearch) return null;
   let bestMatch: string | null = null;
   let bestScore = 0;
 
