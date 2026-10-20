@@ -1,5 +1,5 @@
-# Keeps the flower bot alive: starts Ollama if needed, restarts the bot if it
-# ever exits (crash, lost connection past max reconnects, etc.).
+# Keeps the flower bot alive: starts Ollama when BUSINESS_USE_OLLAMA=1, and
+# restarts the bot if it ever exits (crash, lost connection past max reconnects, etc.).
 # Runs headless as the "BringMyFlowersBot" scheduled task; launcher events go
 # to logs\launcher.log. To stop it: Stop-ScheduledTask BringMyFlowersBot.
 $ErrorActionPreference = 'Continue'

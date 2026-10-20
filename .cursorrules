@@ -1,33 +1,39 @@
-# Bring My Flowers - WhatsApp Chatbot
+# Bring My Flowers - agent notes
 
-## Project Overview
-Automated WhatsApp chatbot for flower delivery business that handles customer messages, manages orders/inventory, notifies delivery personnel, and generates daily business summaries.
+Flower-subscription operations system for a Gurgaon flower shop. TypeScript on
+Node 18+, with SQLite as the source of truth. It runs on the owner's Windows
+laptop, started by PowerShell and batch launchers.
 
-## Tech Stack
-- Runtime: Node.js + TypeScript
-- WhatsApp: Baileys (unofficial WhatsApp Web API)
-- LLM: Ollama (local) with llama3/mistral
-- Storage: Excel files via xlsx
-- Scheduling: node-cron
+## Modes (src/index.ts; CLI arg or BOT_MODE)
+- business (production): SQLite in src/business/. The owner dashboard (port
+  8787) is the daily intake. WhatsApp is optional (dashboard transport by
+  default; baileys = legacy Updates group). Ollama is off unless BUSINESS_USE_OLLAMA=1.
+- Delivery sheets are generated .xlsx files in the owner's format.
+- Legacy generic bot modes (baileys, twilio, cloud, enhanced) use Excel or
+  Google Sheets storage. See docs/SETUP.md.
 
-## Key Components
-1. WhatsApp Bot (src/bot/whatsapp.ts)
-2. Ollama Client (src/llm/ollama.ts)
-3. Excel Manager (src/data/excelManager.ts)
-4. Message Handler (src/handlers/messageHandler.ts)
-5. Delivery Notifier (src/notifications/deliveryNotifier.ts)
-6. Daily Summary Generator (src/summary/dailySummary.ts)
+## Layout
+- src/business/: db.ts (schema), importMaster.ts, importFeedback.ts, delSheet.ts,
+  instructions.ts + actions.ts (customer and staff messages), assignment.ts
+  (flower picks), renewal.ts, paymentRun.ts, groupUpdates.ts, dates.ts (IST)
+- src/dashboard/: owner console. src/llm/: Ollama and cloud AI providers.
+- scripts/: CLI tools (import-master, make-del-sheet, payment-run, sandbox, verify-setup).
+- tests/: Vitest. config/ holds defaults; .env overrides them.
+- docs/BUSINESS.md (domain rules), docs/OWNER-CONSOLE.md, docs/SETUP.md.
 
-## Development Guidelines
-- Always use TypeScript with strict types
-- Log all actions using pino logger
-- Backup Excel before writes
-- Handle errors gracefully with user-friendly messages
-- Rate limit customer messages
-- Use proper file locking for Excel operations
+## Commands
+- npm run build: compile to dist/ (the launcher runs dist/ when it exists)
+- npm test: Vitest; the LLM is mocked, no Ollama needed
+- npm run sandbox, npm run test:sandbox: work on a copy of production
+- npm run verify, npm run make:release
 
-## Testing
-- npm run test:ollama - Test Ollama connection
-- npm run add:sample - Add sample data
-- npm run dev - Run in development mode
-
+## Rules
+- Deterministic parsing first. The LLM is only a fallback for messages the rules miss.
+- Never auto-mark a payment as paid. Payment claims go to staff to verify.
+- Keep the Excel formats the team uses. The sheet is the UI during transition.
+- All business dates are IST (dates.ts), not UTC or server time.
+- Experiments use the sandbox or a BUSINESS_DB copy, never the live database.
+- Refactors preserve behavior. Report bugs rather than folding fixes in.
+- Log with pino. Script console output is plain text, with no emoji.
+- PowerShell (.ps1) files stay ASCII-only: Windows PowerShell 5.1 misreads
+  non-ASCII punctuation.

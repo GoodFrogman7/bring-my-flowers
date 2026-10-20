@@ -1,21 +1,17 @@
 /**
- * Verification script to check if everything is set up correctly
+ * Checks that the local setup is complete for a bot mode.
+ *
+ *   npm run verify                              # mode from BOT_MODE, default baileys
+ *   npx ts-node scripts/verify-setup.ts business
+ *   npx ts-node scripts/verify-setup.ts --mode=business
  */
 import 'dotenv/config';
 import * as fs from 'fs';
-import * as path from 'path';
 
-interface CheckResult {
-  name: string;
-  passed: boolean;
-  message: string;
-}
+const results: Array<{ passed: boolean; message: string }> = [];
 
-const results: CheckResult[] = [];
-
-function check(name: string, condition: boolean, passMsg: string, failMsg: string) {
+function check(condition: boolean, passMsg: string, failMsg: string) {
   results.push({
-    name,
     passed: condition,
     message: condition ? passMsg : failMsg
   });
@@ -30,30 +26,25 @@ async function verifySetup() {
   const dashboardMode = businessMode && (businessTransport === 'dashboard' || businessTransport === 'manual');
   const needsUpdatesGroup = businessMode && !dashboardMode && !['cloud', 'twilio'].includes(businessTransport);
   const useOllama = !businessMode || ['1', 'true', 'yes'].includes((process.env.BUSINESS_USE_OLLAMA || '').trim().toLowerCase());
-  console.log('🔍 Verifying Bring My Flowers Bot Setup...\n');
+  console.log('Verifying Bring My Flowers Bot Setup...\n');
 
-  // Check Node.js version
   const nodeVersion = process.version;
   const majorVersion = parseInt(nodeVersion.slice(1).split('.')[0]);
   check(
-    'Node.js Version',
     majorVersion >= 18,
     `✓ Node.js ${nodeVersion} (OK)`,
     `✗ Node.js ${nodeVersion} (Need 18+)`
   );
 
-  // Check required directories
   const dirs = ['config', 'src', 'dist', 'scripts'];
   for (const dir of dirs) {
     check(
-      `Directory: ${dir}`,
       fs.existsSync(dir),
       `✓ ${dir}/ exists`,
       `✗ ${dir}/ missing`
     );
   }
 
-  // Check required files
   const files = [
     'package.json',
     'tsconfig.json',
@@ -67,33 +58,26 @@ async function verifySetup() {
 
   for (const file of files) {
     check(
-      `File: ${file}`,
       fs.existsSync(file),
       `✓ ${file} exists`,
       `✗ ${file} missing`
     );
   }
 
-  // Check if built
   check(
-    'TypeScript Build',
     fs.existsSync('dist/index.js'),
     '✓ Project is built',
     '✗ Project not built (run: npm run build)'
   );
 
-  // Check node_modules
   check(
-    'Dependencies',
     fs.existsSync('node_modules'),
     '✓ Dependencies installed',
     '✗ Dependencies not installed (run: npm install)'
   );
 
-  // Check .env file
   const envExists = fs.existsSync('.env');
   check(
-    'Environment File',
     envExists,
     '✓ .env file exists',
     '⚠ .env file missing (copy from .env.example)'
@@ -105,7 +89,6 @@ async function verifySetup() {
       .split(/\r?\n/)
       .some(line => /^\s*OWNER_NUMBERS\s*=\s*[^#\s].*$/i.test(line));
     check(
-      'Owner Numbers',
       businessMode || ownerNumbersConfigured,
       businessMode ? '✓ Owner numbers optional in business mode' : '✓ Owner numbers configured',
       '⚠ Owner numbers not set in .env'
@@ -113,7 +96,6 @@ async function verifySetup() {
     if (businessMode) {
       const groupConfigured = /^\s*UPDATES_GROUP_JID\s*=\s*[^\s#].*$/mi.test(envContent);
       check(
-        'Updates intake',
         !needsUpdatesGroup || groupConfigured,
         dashboardMode
           ? 'Dashboard intake selected; WhatsApp group optional'
@@ -125,70 +107,55 @@ async function verifySetup() {
     }
   }
 
-  // Check config
   if (fs.existsSync('config/settings.json')) {
     try {
       const config = JSON.parse(fs.readFileSync('config/settings.json', 'utf-8'));
       check(
-        'Ollama Endpoint',
         !useOllama || config.ollama?.endpoint === 'http://localhost:11434',
         useOllama ? '✓ Ollama endpoint configured' : '✓ Ollama not required for business mode',
         '⚠ Ollama endpoint not standard'
       );
       check(
-        'Ollama Model',
         !useOllama || config.ollama?.model === (process.env.OLLAMA_MODEL || config.ollama?.model),
         useOllama ? `✓ Ollama model set to ${config.ollama?.model}` : '✓ Ollama not required for business mode',
         `⚠ Config model ${config.ollama?.model} differs from OLLAMA_MODEL=${process.env.OLLAMA_MODEL}`
       );
-    } catch (e) {
-      check(
-        'Config File',
-        false,
-        '',
-        '✗ config/settings.json is invalid JSON'
-      );
+    } catch {
+      check(false, '', '✗ config/settings.json is invalid JSON');
     }
   }
 
-  // Check Ollama only when the selected mode uses it.
+  // Ollama is only probed when the selected mode uses it.
   if (useOllama) {
-  try {
-    const fetch = (await import('node-fetch')).default;
-    const response = await fetch('http://localhost:11434/api/tags', {
-      signal: AbortSignal.timeout(3000)
-    });
-    check(
-      'Ollama Connection',
-      response.ok,
-      '✓ Ollama is running and accessible',
-      '✗ Ollama is not responding'
-    );
-  } catch (e) {
-    check(
-      'Ollama Connection',
-      false,
-      '',
-      '✗ Cannot connect to Ollama (is it running?)'
-    );
-  }
+    try {
+      const fetch = (await import('node-fetch')).default;
+      const response = await fetch('http://localhost:11434/api/tags', {
+        signal: AbortSignal.timeout(3000)
+      });
+      check(
+        response.ok,
+        '✓ Ollama is running and accessible',
+        '✗ Ollama is not responding'
+      );
+    } catch {
+      check(false, '', '✗ Cannot connect to Ollama (is it running?)');
+    }
   } else {
-    check('Ollama Connection', true, 'Ollama not required for business mode', '');
+    check(true, 'Ollama not required for business mode', '');
   }
 
-  // Print results
-  console.log('═══════════════════════════════════════════════════\n');
-  
+  console.log('='.repeat(50) + '\n');
+
   let allPassed = true;
   for (const result of results) {
     console.log(result.message);
     if (!result.passed) allPassed = false;
   }
 
-  console.log('\n═══════════════════════════════════════════════════\n');
+  console.log('\n' + '='.repeat(50) + '\n');
 
   if (allPassed) {
-    console.log('✅ All checks passed! You\'re ready to start the bot.\n');
+    console.log('All checks passed. You\'re ready to start the bot.\n');
     console.log('Next steps:');
     if (dashboardMode) {
       console.log('1. Start the bot: Launch-BMF.bat');
@@ -206,7 +173,7 @@ async function verifySetup() {
       console.log('4. Scan QR code with WhatsApp\n');
     }
   } else {
-    console.log('⚠️  Some checks failed. Please fix the issues above.\n');
+    console.log('Some checks failed. Please fix the issues above.\n');
     console.log('Common fixes:');
     console.log('- Run: npm install');
     console.log('- Run: npm run build');
@@ -227,4 +194,3 @@ async function verifySetup() {
 }
 
 verifySetup().catch(console.error);
-

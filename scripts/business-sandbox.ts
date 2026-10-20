@@ -1,3 +1,10 @@
+/**
+ * Business-mode sandbox: copies the production DB to a separate file and runs
+ * commands against the copy. Production is opened read-only.
+ *
+ *   npx ts-node scripts/business-sandbox.ts            # interactive
+ *   npx ts-node scripts/business-sandbox.ts --smoke    # automated safety check
+ */
 import 'dotenv/config';
 import Database from 'better-sqlite3';
 import * as fs from 'fs';
@@ -95,7 +102,7 @@ async function main(): Promise<void> {
     delSheetDir: OUTPUT_DIR
   });
 
-  if (process.argv.includes('--smoke')) {
+  if (SMOKE) {
     const before = (db.prepare(`SELECT COUNT(*) AS n FROM one_time_orders`).get() as { n: number }).n;
     await assistant.handle('sandbox-user', 'Send today to Riya +919876543210', {
       externalMessageId: 'sandbox-incomplete',
