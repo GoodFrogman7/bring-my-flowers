@@ -10,7 +10,7 @@ import {
   matchVerbFirst,
   findCustomersByName
 } from './groupUpdates';
-import { dueRows, writeDelSheetDetailed } from './delSheet';
+import { DelSheetRow, dueRows, writeDelSheetDetailed } from './delSheet';
 import { buildProcurement, loadFlowers } from './assignment';
 import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
@@ -27,10 +27,10 @@ import logger from '../utils/logger';
  *   ordinary message   → staged silently, so the bot keeps up without replying
  *
  * Routing is deterministic and biased toward staging: a message is only
- * intercepted when staff explicitly invokes the bot.
- * Staff shorthand ("Hold Neeraj?", anything with a phone number) always wins,
- * because a missed update is worse than an unanswered question — staged
- * messages still get the nightly escalation safety net.
+ * intercepted when staff explicitly invokes the bot. Staff shorthand ("Hold
+ * Neeraj?", anything with a phone number) always wins, because a missed update
+ * is worse than an unanswered question. Staged messages still get the nightly
+ * escalation safety net.
  */
 
 export type GroupRoute =
@@ -46,30 +46,24 @@ function sheetDate(text: string, today: string): string {
   const explicit = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
   if (explicit) return explicit[1];
   if (/\b(?:today|aaj|todays|today's)\b/i.test(text)) return today;
-  // The del sheet is prepared for the next morning's run — default tomorrow.
+  // The del sheet is prepared for the next morning's run, so default to tomorrow.
   return addDays(today, 1);
 }
 
-/**
- * Deterministic router. Only an explicit Bot/Flower Bot/BMF prefix can trigger
- * a response. Clear operational instructions remain updates without a prefix.
- */
+/** Deterministic router. Only an explicit Bot / Flower Bot / BMF prefix can trigger a reply. */
 export function routeGroupMessage(text: string, today: string): GroupRoute {
   const original = text.trim();
   const invoked = BOT_CALL.test(original);
-  const trimmed = invoked ? original.replace(BOT_CALL, '').trim() : original;
-  // Staff shorthand always outranks Q&A: a phone number means a new order,
-  // a leading hold/skip/resume/restrict verb means a schedule instruction —
-  // even when phrased with a question mark ("Hold Neeraj?").
-  if (extractPhone(trimmed)) return { kind: 'UPDATE' };
-  if (matchVerbFirst(trimmed)) return { kind: 'UPDATE' };
+  const body = original.replace(BOT_CALL, '').trim();
 
-  if (invoked && SHEET_ASK.test(trimmed)) return { kind: 'SHEET_REQUEST', date: sheetDate(trimmed, today) };
-  if (invoked) return { kind: 'QUESTION' };
-  return { kind: 'UPDATE' };
+  // Staff shorthand outranks Q&A: a phone number means a new order, and a
+  // leading hold/skip/resume/restrict verb means a schedule instruction, even
+  // when phrased with a question mark ("Hold Neeraj?").
+  if (extractPhone(body) || matchVerbFirst(body)) return { kind: 'UPDATE' };
+  if (!invoked) return { kind: 'UPDATE' };
+  if (SHEET_ASK.test(body)) return { kind: 'SHEET_REQUEST', date: sheetDate(body, today) };
+  return { kind: 'QUESTION' };
 }
-
-// ---- Question answering --------------------------------------------------------
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'are', 'you', 'today', 'tomorrow', 'delivery', 'deliveries',
@@ -84,7 +78,7 @@ interface NamedCustomerContext {
   lines: string[];
 }
 
-/** Profile blocks for any customer whose name appears in the question. */
+/** Profile blocks for customers whose name appears in the question, capped at three. */
 function namedCustomerContext(db: BusinessDb, question: string, today: string): NamedCustomerContext[] {
   const words = [...new Set(
     (question.match(/[A-Za-z]{3,}/g) ?? []).filter(word => !STOPWORDS.has(word.toLowerCase()))
@@ -127,30 +121,49 @@ function namedCustomerContext(db: BusinessDb, question: string, today: string): 
   return blocks;
 }
 
+function pendingCollectionsTotal(db: BusinessDb): number {
+  return (db.prepare(`
+    SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
+    JOIN subscriptions s ON cy.subscription_id = s.id
+    WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
+  `).get() as { total: number }).total;
+}
+
+/** "Zone A: 3, Zone B: 1" */
+function zoneCounts(rows: DelSheetRow[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const zone = row.zone || '?';
+    counts.set(zone, (counts.get(zone) ?? 0) + 1);
+  }
+  return [...counts].map(([zone, count]) => `${zone}: ${count}`).join(', ');
+}
+
 /** Everything the LLM is allowed to answer from, as plain text. */
 export function buildBusinessSnapshot(db: BusinessDb, question: string, today: string): string {
   const tomorrow = addDays(today, 1);
+  const deliveriesToday = dueRows(db, today);
+  const deliveriesTomorrow = dueRows(db, tomorrow);
   const sections: string[] = [`today: ${today} · tomorrow: ${tomorrow}`];
 
-  for (const [label, date] of [['TODAY', today], ['TOMORROW', tomorrow]] as const) {
-    const rows = dueRows(db, date);
-    const byZone = new Map<string, number>();
-    for (const row of rows) byZone.set(row.zone || '?', (byZone.get(row.zone || '?') ?? 0) + 1);
-    const zoneLine = [...byZone.entries()].map(([zone, count]) => `${zone}: ${count}`).join(', ') || 'none';
+  for (const [label, date, rows] of [
+    ['TODAY', today, deliveriesToday],
+    ['TOMORROW', tomorrow, deliveriesTomorrow]
+  ] as const) {
     const list = rows.slice(0, 30).map(row =>
       `#${row.id} ${row.name} (${row.zone}${row.timeSlot ? ', ' + row.timeSlot : ''}) ${row.packageName}${row.collect !== '' ? ` — collect ₹${row.collect}` : ''}`
     ).join('\n');
     sections.push(
-      `DELIVERIES ${label} (${date}): ${rows.length} total — zones: ${zoneLine}` +
+      `DELIVERIES ${label} (${date}): ${rows.length} total — zones: ${zoneCounts(rows) || 'none'}` +
       (list ? `\n${list}` : '') +
       (rows.length > 30 ? `\n…and ${rows.length - 30} more` : '')
     );
   }
 
-  const procurement = buildProcurement(dueRows(db, tomorrow).map(row => row.assigned), loadFlowers(db));
+  const procurement = buildProcurement(deliveriesTomorrow.map(row => row.assigned), loadFlowers(db));
   if (procurement.length > 0) {
     sections.push(
-      `TO BUY for tomorrow (auto-assigned rows only):\n` +
+      'TO BUY for tomorrow (auto-assigned rows only):\n' +
       procurement.map(line => `${line.flower}: ${line.sticksNeeded} sticks → ${line.bunchesToBuy} bunches, ~₹${line.estimatedCost}`).join('\n') +
       `\nTotal est. ₹${procurement.reduce((sum, line) => sum + line.estimatedCost, 0)}`
     );
@@ -163,13 +176,8 @@ export function buildBusinessSnapshot(db: BusinessDb, question: string, today: s
     WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
     ORDER BY cy.collect DESC LIMIT 10
   `).all() as Array<{ id: string; name: string; collect: number }>;
-  const pendingTotal = (db.prepare(`
-    SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
-    JOIN subscriptions s ON cy.subscription_id = s.id
-    WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-  `).get() as { total: number }).total;
   sections.push(
-    `PENDING COLLECTIONS: ₹${pendingTotal} total` +
+    `PENDING COLLECTIONS: ₹${pendingCollectionsTotal(db)} total` +
     (pending.length ? `, top: ${pending.map(row => `#${row.id} ${row.name} ₹${row.collect}`).join(', ')}` : '')
   );
 
@@ -197,37 +205,29 @@ sheet or checking with the owner. Do not repeat the whole data dump back.`;
 /** Deterministic answers for the common asks when Ollama is unavailable. */
 export function fallbackAnswer(db: BusinessDb, question: string, today: string): string {
   const q = question.toLowerCase();
-  const date = /\b(tomorrow|kal)\b/.test(q) ? addDays(today, 1) : today;
+  const tomorrow = addDays(today, 1);
+  const date = /\b(tomorrow|kal)\b/.test(q) ? tomorrow : today;
 
-  // A question naming a specific customer beats every generic pattern —
-  // "when is Sarika's next delivery?" must not get the whole day's counts.
+  // A named customer beats every generic pattern: "when is Sarika's next
+  // delivery?" must not get the whole day's counts.
   const named = namedCustomerContext(db, question, today);
-  if (named.length >= 1 && named.length <= 2) {
+  if (named.length > 0 && named.length <= 2) {
     return named.map(block => `👤 ${block.header}\n${block.lines.join('\n')}`).join('\n\n');
   }
 
   if (/deliver|going out|orders?\b|route|kitn/.test(q)) {
     const rows = dueRows(db, date);
     if (rows.length === 0) return `No deliveries due ${date}.`;
-    const byZone = new Map<string, number>();
-    for (const row of rows) byZone.set(row.zone || '?', (byZone.get(row.zone || '?') ?? 0) + 1);
-    const zoneLine = [...byZone.entries()].map(([zone, count]) => `${zone}: ${count}`).join(', ');
-    return `📋 ${rows.length} deliveries due ${date} — ${zoneLine}. Say "send sheet" for the full sheet.`;
+    return `📋 ${rows.length} deliveries due ${date} — ${zoneCounts(rows)}. Say "send sheet" for the full sheet.`;
   }
   if (/stock|to buy|procure|bunch|flower/.test(q)) {
-    const tomorrow = addDays(today, 1);
     const procurement = buildProcurement(dueRows(db, tomorrow).map(row => row.assigned), loadFlowers(db));
     if (procurement.length === 0) return `Nothing auto-assigned to buy for ${tomorrow} yet — say "send sheet" and check the Procurement tab.`;
     return `🛒 To buy for ${tomorrow}:\n` +
       procurement.map(line => `${line.flower}: ${line.bunchesToBuy} bunches (~₹${line.estimatedCost})`).join('\n');
   }
   if (/pending|collect|payment|due amount|paisa|money/.test(q)) {
-    const total = (db.prepare(`
-      SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
-      JOIN subscriptions s ON cy.subscription_id = s.id
-      WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-    `).get() as { total: number }).total;
-    return `💰 ₹${total} pending collection across active subscriptions.`;
+    return `💰 ₹${pendingCollectionsTotal(db)} pending collection across active subscriptions.`;
   }
   if (/renew/.test(q)) {
     return `🔁 ${renewalsDue(db, today).length} renewals due.`;
@@ -235,14 +235,12 @@ export function fallbackAnswer(db: BusinessDb, question: string, today: string):
   return `🤖 I couldn't work that one out. Try asking about deliveries, stock, pending payments or renewals — or say "send sheet" for the delivery sheet.`;
 }
 
-// ---- The assistant -------------------------------------------------------------
-
 export interface GroupAssistantOptions {
   db: BusinessDb;
   sender: MessageSender;
   groupJid: string;
   ollama?: OllamaClient;
-  /** Cloud LLM (Anthropic/OpenAI). When set, questions get refined and answered with read-only tools. */
+  /** Cloud LLM. When set, questions are refined and answered with read-only tools. */
   provider?: LLMProvider;
   delSheetDir?: string;
   today?: () => string;
@@ -250,9 +248,9 @@ export interface GroupAssistantOptions {
 
 export class GroupAssistant {
   private busy = false;
-  private today: () => string;
+  private readonly today: () => string;
 
-  constructor(private options: GroupAssistantOptions) {
+  constructor(private readonly options: GroupAssistantOptions) {
     this.today = options.today ?? todayIST;
   }
 
@@ -266,8 +264,7 @@ export class GroupAssistant {
     const route = routeGroupMessage(text, today);
 
     if (route.kind === 'UPDATE') {
-      // If staff prefixed an operational instruction with "Bot", persist the
-      // instruction itself so the nightly classifier still recognizes it.
+      // Strip the Bot prefix so the nightly classifier sees the bare instruction.
       insertGroupMessage(
         db,
         participant,
@@ -281,9 +278,9 @@ export class GroupAssistant {
     try {
       if (route.kind === 'SHEET_REQUEST') {
         await this.sendSheet(route.date, today);
-        return;
+      } else {
+        await sender.sendMessage(groupJid, await this.answer(text, today));
       }
-      await sender.sendMessage(groupJid, await this.answer(text, today));
     } catch (error) {
       logger.error({ error, participant, text }, 'Group assistant failed');
       await sender.sendMessage(groupJid, '⚠️ Something went wrong handling that — please try again.');
@@ -291,11 +288,14 @@ export class GroupAssistant {
   }
 
   async answer(question: string, today: string): Promise<string> {
-    const result = await this.answerDetailed(question, today);
-    return result.answer;
+    return (await this.answerDetailed(question, today)).answer;
   }
 
-  /** Same degradation chain, but exposes which layer produced the reply. */
+  /**
+   * Degradation order: cloud Q&A, then deterministic local tools, then Ollama
+   * over the data snapshot, then the canned fallback. A failing layer hands
+   * over to the next one.
+   */
   async answerDetailed(question: string, today: string): Promise<{ answer: string; mode: string }> {
     const { db, ollama, provider } = this.options;
 
@@ -326,10 +326,10 @@ export class GroupAssistant {
   }
 
   /**
-   * Apply everything staged so far, then generate and send the sheet — so an
-   * afternoon "send sheet" reflects the morning's group chatter, same as the
-   * nightly run would. Escalations surface immediately (the nightly summary
-   * will not re-report messages processed here).
+   * Applies everything staged so far, then generates and sends the sheet, so an
+   * afternoon "send sheet" reflects the morning's group chatter, the same as the
+   * nightly run would. Escalations surface immediately because the nightly
+   * summary will not re-report messages processed here.
    */
   private async sendSheet(date: string, today: string): Promise<void> {
     const { db, sender, groupJid, ollama, delSheetDir } = this.options;

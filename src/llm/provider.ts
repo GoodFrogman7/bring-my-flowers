@@ -2,10 +2,9 @@ import fetch from 'node-fetch';
 import logger from '../utils/logger';
 
 /**
- * Cloud LLM providers (Anthropic / OpenAI) for the owner Q&A layer. These are
- * strictly additive on top of the local Ollama pipeline: they only ever get
- * read-only query tools, never mutation paths — parsing and schedule changes
- * remain deterministic (see src/business/groupUpdates.ts).
+ * Cloud LLM providers for the owner Q&A layer. They only ever receive read-only
+ * query tools; parsing and schedule changes stay deterministic (see
+ * src/business/groupUpdates.ts).
  */
 
 /** A tool the model may call. `parameters` is a JSON Schema object. */
@@ -37,11 +36,11 @@ export interface LLMProvider {
   chat(system: string, messages: ChatMessage[], tools: ChatTool[]): Promise<ChatResult>;
 }
 
-const DEFAULT_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 45000;
 
-async function postJson(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+async function postJson<T>(url: string, headers: Record<string, string>, body: unknown): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -53,13 +52,11 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
       const detail = await response.text().catch(() => '');
       throw new Error(`${url} → HTTP ${response.status}: ${detail.slice(0, 300)}`);
     }
-    return await response.json();
+    return await response.json() as T;
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(timer);
   }
 }
-
-// ---- Anthropic ------------------------------------------------------------------
 
 interface AnthropicContentBlock {
   type: string;
@@ -69,13 +66,13 @@ interface AnthropicContentBlock {
   input?: Record<string, unknown>;
 }
 
-export class AnthropicProvider implements LLMProvider {
+class AnthropicProvider implements LLMProvider {
   readonly name = 'anthropic';
 
   constructor(
-    private apiKey: string,
-    private model: string = 'claude-sonnet-4-5',
-    private baseUrl: string = 'https://api.anthropic.com'
+    private readonly apiKey: string,
+    private readonly model = 'claude-sonnet-4-5',
+    private readonly baseUrl = 'https://api.anthropic.com'
   ) {}
 
   async chat(system: string, messages: ChatMessage[], tools: ChatTool[]): Promise<ChatResult> {
@@ -97,7 +94,7 @@ export class AnthropicProvider implements LLMProvider {
       return { role: message.role, content: message.content };
     });
 
-    const data = await postJson(`${this.baseUrl}/v1/messages`, {
+    const data = await postJson<{ content?: AnthropicContentBlock[] }>(`${this.baseUrl}/v1/messages`, {
       'x-api-key': this.apiKey,
       'anthropic-version': '2023-06-01'
     }, {
@@ -108,7 +105,7 @@ export class AnthropicProvider implements LLMProvider {
       ...(tools.length > 0
         ? { tools: tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) }
         : {})
-    }) as { content: AnthropicContentBlock[] };
+    });
 
     const result: ChatResult = { text: '', toolCalls: [] };
     for (const block of data.content ?? []) {
@@ -121,24 +118,22 @@ export class AnthropicProvider implements LLMProvider {
   }
 }
 
-// ---- OpenAI ---------------------------------------------------------------------
-
 interface OpenAIToolCall {
   id: string;
   function: { name: string; arguments: string };
 }
 
-export class OpenAIProvider implements LLMProvider {
+class OpenAIProvider implements LLMProvider {
   readonly name = 'openai';
 
   constructor(
-    private apiKey: string,
-    private model: string = 'gpt-4o-mini',
-    private baseUrl: string = 'https://api.openai.com'
+    private readonly apiKey: string,
+    private readonly model = 'gpt-4o-mini',
+    private readonly baseUrl = 'https://api.openai.com'
   ) {}
 
   async chat(system: string, messages: ChatMessage[], tools: ChatTool[]): Promise<ChatResult> {
-    const apiMessages: unknown[] = [{ role: 'system', content: system }];
+    const apiMessages: Array<Record<string, unknown>> = [{ role: 'system', content: system }];
     for (const message of messages) {
       if (message.role === 'tool') {
         apiMessages.push({ role: 'tool', tool_call_id: message.toolCallId, content: message.content });
@@ -157,7 +152,9 @@ export class OpenAIProvider implements LLMProvider {
       }
     }
 
-    const data = await postJson(`${this.baseUrl}/v1/chat/completions`, {
+    const data = await postJson<{
+      choices?: Array<{ message: { content: string | null; tool_calls?: OpenAIToolCall[] } }>;
+    }>(`${this.baseUrl}/v1/chat/completions`, {
       Authorization: `Bearer ${this.apiKey}`
     }, {
       model: this.model,
@@ -170,27 +167,30 @@ export class OpenAIProvider implements LLMProvider {
           }))
         }
         : {})
-    }) as { choices: Array<{ message: { content: string | null; tool_calls?: OpenAIToolCall[] } }> };
+    });
 
     const choice = data.choices?.[0]?.message;
-    const toolCalls: ToolCall[] = (choice?.tool_calls ?? []).map(call => {
-      let input: Record<string, unknown> = {};
-      try {
-        input = JSON.parse(call.function.arguments || '{}');
-      } catch {
-        logger.warn({ arguments: call.function.arguments }, 'OpenAI tool arguments were not valid JSON');
-      }
-      return { id: call.id, name: call.function.name, input };
-    });
+    const toolCalls = (choice?.tool_calls ?? []).map(call => ({
+      id: call.id,
+      name: call.function.name,
+      input: parseToolArguments(call.function.arguments)
+    }));
     return { text: choice?.content ?? '', toolCalls };
   }
 }
 
-// ---- Factory --------------------------------------------------------------------
+function parseToolArguments(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw || '{}');
+  } catch {
+    logger.warn({ arguments: raw }, 'OpenAI tool arguments were not valid JSON');
+    return {};
+  }
+}
 
 /**
  * Build the configured cloud provider from the environment, or null when none
- * is configured — callers then stay on the local Ollama/deterministic chain.
+ * is configured. Callers then stay on the local Ollama/deterministic chain.
  *
  *   LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY [+ ANTHROPIC_MODEL]
  *   LLM_PROVIDER=openai    + OPENAI_API_KEY    [+ OPENAI_MODEL]
