@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, Mock } from 'vitest';
 import crypto from 'crypto';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
@@ -9,10 +9,10 @@ const APP_SECRET = 'app-secret';
 
 let server: Server;
 let baseUrl: string;
-let handleMessage: ReturnType<typeof vi.fn>;
+let handleMessage: Mock<(from: string, message: string) => Promise<void>>;
 
 beforeEach(async () => {
-  handleMessage = vi.fn(async () => {});
+  handleMessage = vi.fn<(from: string, message: string) => Promise<void>>(async () => {});
   server = createServer({
     messageHandler: { handleMessage },
     cloudApi: { verifyToken: VERIFY_TOKEN, appSecret: APP_SECRET }

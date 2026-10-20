@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { openDb, BusinessDb } from '../src/business/db';
 import { routeGroupMessage, fallbackAnswer, buildBusinessSnapshot, GroupAssistant } from '../src/business/groupAssistant';
-import { MessageSender } from '../src/bot/messageSender';
+import { FakeSender } from './helpers';
 
 const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
 
@@ -23,9 +23,17 @@ function seed() {
   db.prepare(`INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (1, 2, ?, 'PLANNED')`).run(TOMORROW);
 }
 
+function stagedCount(): number {
+  return (db.prepare(`SELECT COUNT(*) n FROM group_messages`).get() as { n: number }).n;
+}
+
 beforeEach(() => {
   db = openDb(':memory:');
   seed();
+});
+
+afterAll(() => {
+  fs.rmSync(SHEET_DIR, { recursive: true, force: true });
 });
 
 describe('routeGroupMessage', () => {
@@ -103,40 +111,31 @@ describe('buildBusinessSnapshot', () => {
 });
 
 describe('GroupAssistant.handle', () => {
-  function fakeSender(sent: Array<{ to: string; message: string }>, docs: Array<{ to: string; filePath: string }>): MessageSender {
-    return {
-      async sendMessage(to, message) { sent.push({ to, message }); return true; },
-      async sendMessageToMultiple() { /* not used */ },
-      isConnected: () => true,
-      async sendDocument(to, filePath) { docs.push({ to, filePath }); return true; }
-    };
-  }
-
   it('stages updates silently and answers questions in the group', async () => {
-    const sent: Array<{ to: string; message: string }> = [];
+    const sender = new FakeSender();
     const assistant = new GroupAssistant({
-      db, sender: fakeSender(sent, []), groupJid: 'g@g.us', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', today: () => TODAY
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
-    expect(sent).toHaveLength(0);
-    expect((db.prepare(`SELECT COUNT(*) n FROM group_messages`).get() as { n: number }).n).toBe(1);
+    expect(sender.sent).toHaveLength(0);
+    expect(stagedCount()).toBe(1);
 
     await assistant.handle('919999999999', 'how many deliveries today?');
-    expect(sent).toHaveLength(0);
-    expect((db.prepare(`SELECT COUNT(*) n FROM group_messages`).get() as { n: number }).n).toBe(2);
+    expect(sender.sent).toHaveLength(0);
+    expect(stagedCount()).toBe(2);
 
     await assistant.handle('919999999999', 'Bot, how many deliveries today?');
-    expect(sent).toHaveLength(1);
-    expect(sent[0].to).toBe('g@g.us');
-    expect(sent[0].message).toContain('1 deliveries due');
+    expect(sender.sent).toHaveLength(1);
+    expect(sender.sent[0].to).toBe('g@g.us');
+    expect(sender.sent[0].message).toContain('1 deliveries due');
     // Questions are answered, not staged
-    expect((db.prepare(`SELECT COUNT(*) n FROM group_messages`).get() as { n: number }).n).toBe(2);
+    expect(stagedCount()).toBe(2);
   });
 
   it('preserves WhatsApp message IDs, timestamps and quoted-message references', async () => {
     const assistant = new GroupAssistant({
-      db, sender: fakeSender([], []), groupJid: 'g@g.us', today: () => TODAY
+      db, sender: new FakeSender(), groupJid: 'g@g.us', today: () => TODAY
     });
 
     await assistant.handle('919999999999', 'Before 2:30', {
@@ -156,10 +155,9 @@ describe('GroupAssistant.handle', () => {
   });
 
   it('processes staged updates then sends the sheet as a document', async () => {
-    const sent: Array<{ to: string; message: string }> = [];
-    const docs: Array<{ to: string; filePath: string }> = [];
+    const sender = new FakeSender();
     const assistant = new GroupAssistant({
-      db, sender: fakeSender(sent, docs), groupJid: 'g@g.us',
+      db, sender, groupJid: 'g@g.us',
       delSheetDir: SHEET_DIR, today: () => TODAY
     });
 
@@ -169,9 +167,8 @@ describe('GroupAssistant.handle', () => {
     // The staged hold was applied before the sheet was generated
     const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '100'`).get() as { status: string }).status;
     expect(status).toBe('HOLD');
-    // A processing summary was posted, and the sheet went out as a file
-    expect(sent.some(m => m.message.includes('Updates processed'))).toBe(true);
-    expect(docs).toHaveLength(1);
-    expect(docs[0].filePath).toContain(`del-sheet-${TODAY}.xlsx`);
+    expect(sender.sent.some(m => m.message.includes('Updates processed'))).toBe(true);
+    expect(sender.documents).toHaveLength(1);
+    expect(sender.documents[0].filePath).toContain(`del-sheet-${TODAY}.xlsx`);
   });
 });

@@ -34,6 +34,17 @@ function seedSubscriber(opts: SeedOptions) {
     .run(cycleId, opts.lastDeliveryDate, opts.lastDeliveryStatus ?? 'DELIVERED');
 }
 
+/** Planned delivery dates for a customer, earliest first. */
+function plannedDates(customerId: string): string[] {
+  return (db.prepare(`
+    SELECT d.planned_date FROM deliveries d
+    JOIN cycles cy ON cy.id = d.cycle_id
+    JOIN subscriptions s ON s.id = cy.subscription_id
+    WHERE s.customer_id = ? AND d.status = 'PLANNED'
+    ORDER BY d.planned_date
+  `).all(customerId) as Array<{ planned_date: string }>).map(r => r.planned_date);
+}
+
 beforeEach(() => {
   db = openDb(':memory:');
 });
@@ -53,15 +64,9 @@ describe('autoRenewDueSubscriptions', () => {
     `).get() as { n: number };
     expect(newCycles.n).toBe(2); // the original + the auto-created one
 
-    const planned = db.prepare(`
-      SELECT d.planned_date FROM deliveries d
-      JOIN cycles cy ON cy.id = d.cycle_id
-      JOIN subscriptions s ON s.id = cy.subscription_id
-      WHERE s.customer_id = '1' AND d.status = 'PLANNED'
-      ORDER BY d.planned_date
-    `).all() as Array<{ planned_date: string }>;
-    expect(planned.length).toBe(4);
-    expect(planned[0].planned_date > TODAY).toBe(true);
+    const planned = plannedDates('1');
+    expect(planned).toHaveLength(4);
+    expect(planned[0] > TODAY).toBe(true);
   });
 
   it('does not renew a subscriber with a future PLANNED delivery already on the books', () => {
@@ -101,27 +106,11 @@ describe('autoRenewDueSubscriptions', () => {
     const second = autoRenewDueSubscriptions(db, TODAY);
     expect(second.renewed).toEqual([]);
 
-    const plannedCount = db.prepare(`
-      SELECT COUNT(*) AS n FROM deliveries d
-      JOIN cycles cy ON cy.id = d.cycle_id
-      JOIN subscriptions s ON s.id = cy.subscription_id
-      WHERE s.customer_id = '7' AND d.status = 'PLANNED'
-    `).get() as { n: number };
-    expect(plannedCount.n).toBe(4); // not 8
+    expect(plannedDates('7')).toHaveLength(4); // not 8
   });
 });
 
 describe('createNextCycle', () => {
-  function plannedDates(customerId: string): string[] {
-    return (db.prepare(`
-      SELECT d.planned_date FROM deliveries d
-      JOIN cycles cy ON cy.id = d.cycle_id
-      JOIN subscriptions s ON s.id = cy.subscription_id
-      WHERE s.customer_id = ? AND d.status = 'PLANNED'
-      ORDER BY d.seq
-    `).all(customerId) as Array<{ planned_date: string }>).map(r => r.planned_date);
-  }
-
   it('biweekly cycles use the customer’s recorded second day, not a +3 guess', () => {
     seedSubscriber({ id: '20', day: 'Thursday', day2: 'Monday', frequency: 'BIWEEKLY', lastDeliveryDate: '2026-08-09' });
     const result = createNextCycle(db, '20', TODAY);

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -58,12 +58,17 @@ afterEach(async () => {
   db.close();
 });
 
+afterAll(() => {
+  fs.rmSync(SHEET_DIR, { recursive: true, force: true });
+});
+
 describe('owner dashboard', () => {
   it('serves the page and the overview numbers', async () => {
     const page = await request('GET', '/');
     expect(page.status).toBe(200);
     expect(String(page.json)).toContain('Bring My Flowers');
     expect(String(page.json)).toContain('Pending payments');
+    expect(String(page.json)).toContain('status-banner');
 
     const manifest = await request('GET', '/manifest.webmanifest');
     expect(manifest.status).toBe(200);
@@ -104,14 +109,13 @@ describe('owner dashboard', () => {
     expect((await request('POST', '/api/chat', {})).status).toBe(400);
   });
 
-  it('exposes health and review escalation fields', async () => {
+  it('reports health and connection status', async () => {
     const health = await request('GET', '/api/health');
     expect(health.status).toBe(200);
     expect(health.json).toMatchObject({ inputMode: 'dashboard', whatsappRequired: false, ok: true });
     expect(health.json).toHaveProperty('whatsappConnected');
     expect(health.json).toHaveProperty('linked');
     expect(health.json).toHaveProperty('phoneNumber');
-    expect(String(await request('GET', '/').then(r => r.json))).toContain('status-banner');
   });
 
   it('accepts, applies, and clears a pasted update without WhatsApp', async () => {

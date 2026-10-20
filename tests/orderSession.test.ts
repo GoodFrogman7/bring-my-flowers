@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { OrderSessionStore, OrderDraft, parseQuantity } from '../src/conversation/orderSession';
 
+const TEN_MINUTES = 10 * 60 * 1000;
+
 function draft(overrides: Partial<OrderDraft> = {}): OrderDraft {
   return {
-    flowers: 'Roses',
-    quantity: null,
+    items: [],
+    pendingQuantity: null,
     date: null,
     stage: 'COLLECTING',
     language: 'en',
@@ -48,9 +50,9 @@ describe('OrderSessionStore', () => {
 
   it('stores and returns a draft per phone number', () => {
     const store = new OrderSessionStore();
-    store.set('+911', draft({ flowers: 'Lilies' }));
+    store.set('+911', draft({ items: [{ name: 'Lilies', quantity: null }] }));
 
-    expect(store.get('+911')?.flowers).toBe('Lilies');
+    expect(store.get('+911')?.items[0].name).toBe('Lilies');
     expect(store.get('+922')).toBeNull();
   });
 
@@ -64,7 +66,7 @@ describe('OrderSessionStore', () => {
 
   it('expires drafts after the TTL', () => {
     vi.useFakeTimers();
-    const store = new OrderSessionStore(10 * 60 * 1000);
+    const store = new OrderSessionStore(TEN_MINUTES);
     store.set('+911', draft());
 
     vi.advanceTimersByTime(9 * 60 * 1000);
@@ -76,7 +78,7 @@ describe('OrderSessionStore', () => {
 
   it('set refreshes updatedAt so activity keeps the session alive', () => {
     vi.useFakeTimers();
-    const store = new OrderSessionStore(10 * 60 * 1000);
+    const store = new OrderSessionStore(TEN_MINUTES);
     const d = draft();
     store.set('+911', d);
 

@@ -147,8 +147,7 @@ describe('generation fallbacks when Ollama is down', () => {
   it('generateOrderConfirmation returns a template with the order details', async () => {
     const confirmation = await client().generateOrderConfirmation({
       orderId: 'ORD-1',
-      flowers: 'Roses',
-      quantity: 10,
+      items: '10 Roses',
       price: 500,
       deliveryDate: '2026-07-10'
     });

@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { OwnerCommandHandler } from '../src/handlers/ownerCommands';
 import { DeliveryNotifier } from '../src/notifications/deliveryNotifier';
+import { DailyOpsScheduler } from '../src/scheduler/dailyOps';
 import { InMemoryDataStore, FakeSender, rose, order, recurring } from './helpers';
 
 const OWNER = '+919999999999';
@@ -8,8 +9,8 @@ const CUSTOMER = '+919876543210';
 
 let store: InMemoryDataStore;
 let sender: FakeSender;
-let summary: { generateNow: ReturnType<typeof vi.fn> };
-let dailyOps: { runRecurringOnce: ReturnType<typeof vi.fn> };
+let summary: { generateNow: Mock<() => Promise<unknown>> };
+let dailyOps: { runRecurringOnce: Mock<() => Promise<{ created: number; skipped: number }>> };
 let handler: OwnerCommandHandler;
 
 beforeEach(() => {
@@ -25,7 +26,7 @@ beforeEach(() => {
     sender,
     owners: [OWNER],
     summary,
-    dailyOps: dailyOps as never
+    dailyOps: dailyOps as unknown as DailyOpsScheduler
   });
 });
 
@@ -41,7 +42,7 @@ describe('isOwner', () => {
   it('matches owner numbers across transport formats', () => {
     expect(handler.isOwner('+919999999999')).toBe(true);
     expect(handler.isOwner('919999999999')).toBe(true);       // baileys, no plus
-    expect(handler.isOwner('whatsapp:+919999999999'.replace('whatsapp:', ''))).toBe(true);
+    expect(handler.isOwner('whatsapp:+919999999999')).toBe(true);
     expect(handler.isOwner(CUSTOMER)).toBe(false);
   });
 });
@@ -81,7 +82,7 @@ describe('order lifecycle commands', () => {
     expect(ownerReply()).toContain('out for delivery');
   });
 
-  it('out refuses unpaid, cancelled, and delivered orders', async () => {
+  it('out refuses an order still awaiting payment', async () => {
     store.orders.push(order({ order_id: 'ORD-1', status: 'PENDING_PAYMENT' }));
     await handler.handle(OWNER, 'out ORD-1');
     expect(store.orders[0].status).toBe('PENDING_PAYMENT');

@@ -1,6 +1,11 @@
 import { vi } from 'vitest';
 import { DataStore, RecurringOrderUpdate } from '../src/data/dataStore';
 import { MessageSender } from '../src/bot/messageSender';
+import { OllamaClient } from '../src/llm/ollama';
+import { MessageHandler } from '../src/handlers/messageHandler';
+import { OwnerCommandHandler } from '../src/handlers/ownerCommands';
+import { OrderFulfillment, FulfillmentContext } from '../src/handlers/orderFulfillment';
+import { DeliveryNotifier } from '../src/notifications/deliveryNotifier';
 import {
   Order,
   InventoryItem,
@@ -115,9 +120,10 @@ export class InMemoryDataStore implements DataStore {
   }
 }
 
-/** MessageSender that records every outbound message. */
+/** MessageSender that records every outbound text and document. */
 export class FakeSender implements MessageSender {
   sent: Array<{ to: string; message: string }> = [];
+  documents: Array<{ to: string; filePath: string }> = [];
 
   async sendMessage(to: string, message: string): Promise<boolean> {
     this.sent.push({ to, message });
@@ -130,6 +136,11 @@ export class FakeSender implements MessageSender {
     }
   }
 
+  async sendDocument(to: string, filePath: string): Promise<boolean> {
+    this.documents.push({ to, filePath });
+    return true;
+  }
+
   isConnected(): boolean {
     return true;
   }
@@ -140,9 +151,8 @@ export class FakeSender implements MessageSender {
 }
 
 /**
- * Mocked OllamaClient surface. Defaults are inert; individual tests program
- * classifyMessage / extractOrderDetails per scenario. Cast with
- * `asOllama(fake)` where an OllamaClient is expected.
+ * Mocked OllamaClient surface. Defaults are inert; tests program
+ * classifyMessage / extractOrderDetails per scenario.
  */
 export function fakeOllama() {
   return {
@@ -158,14 +168,65 @@ export function fakeOllama() {
     })),
     generateOrderResponse: vi.fn(async (context: { error?: string }) => `ask:${context.error}`),
     generateOrderConfirmation: vi.fn(async () => 'order confirmed!'),
-    generate: vi.fn(async () => 'generated reply'),
+    generate: vi.fn(async (_prompt: string) => 'generated reply'),
     generateDailySummary: vi.fn(async () => 'summary'),
     answerInquiry: vi.fn(async () => 'answer'),
     checkHealth: vi.fn(async () => true)
   };
 }
 
-export type FakeOllama = ReturnType<typeof fakeOllama>;
+/** Type-erases a fakeOllama() result so it can be passed where an OllamaClient is expected. */
+function asOllama(fake: ReturnType<typeof fakeOllama>): OllamaClient {
+  return fake as unknown as OllamaClient;
+}
+
+interface MessageHarness {
+  store: InMemoryDataStore;
+  sender: FakeSender;
+  ollama: ReturnType<typeof fakeOllama>;
+  fulfilled: FulfillmentContext[];
+  handler: MessageHandler;
+}
+
+/**
+ * A MessageHandler wired to in-memory fakes. Completed orders land in
+ * `fulfilled`. Passing `owners` also enables the owner command channel.
+ */
+export function createMessageHarness(options: {
+  inventory: InventoryItem[];
+  confirmationRequired?: boolean;
+  rateLimitPerMinute?: number;
+  owners?: string[];
+}): MessageHarness {
+  const store = new InMemoryDataStore();
+  store.inventory.push(...options.inventory);
+  const sender = new FakeSender();
+  const notifier = new DeliveryNotifier(sender);
+  const ollama = fakeOllama();
+
+  const fulfilled: FulfillmentContext[] = [];
+  const fulfillment: OrderFulfillment = {
+    fulfill: async ctx => {
+      fulfilled.push(ctx);
+    }
+  };
+
+  const ownerCommands = options.owners
+    ? new OwnerCommandHandler({ dataStore: store, notifier, sender, owners: options.owners })
+    : undefined;
+
+  const handler = new MessageHandler({
+    ollamaClient: asOllama(ollama),
+    dataStore: store,
+    notifier,
+    fulfillment,
+    ownerCommands,
+    confirmationRequired: options.confirmationRequired,
+    rateLimitPerMinute: options.rateLimitPerMinute
+  });
+
+  return { store, sender, ollama, fulfilled, handler };
+}
 
 export function rose(overrides: Partial<InventoryItem> = {}): InventoryItem {
   return {
