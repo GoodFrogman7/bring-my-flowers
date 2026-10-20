@@ -32,7 +32,7 @@ interface SubscriptionRow {
 export function createNextCycle(db: BusinessDb, customerId: string, today: string): RenewalResult {
   const subscription = db.prepare(`
     SELECT id, package_name, pack_amount, frequency, day, day2
-    FROM subscriptions WHERE customer_id = ? ORDER BY id DESC LIMIT 1
+    FROM subscriptions WHERE customer_id = ? ORDER BY status = 'CLOSED', id DESC LIMIT 1
   `).get(customerId) as SubscriptionRow | undefined;
   if (!subscription) {
     return { ok: false, message: `No subscription found for #${customerId}.` };

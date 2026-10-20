@@ -184,3 +184,19 @@ describe('flagDormantForReview', () => {
     expect(secondRun).toBe(1);
   });
 });
+
+describe('renewal with an older live and a newer closed subscription', () => {
+  it('renews the live subscription and leaves the closed one closed', () => {
+    seedSubscriber({ id: '700', day: 'Tuesday', lastDeliveryDate: '2026-08-04' });
+    db.prepare(`INSERT INTO subscriptions (id, customer_id, package_name, pack_amount, day, status)
+                VALUES (9700, '700', 'Joy', 1950, 'Friday', 'CLOSED')`).run();
+
+    const result = createNextCycle(db, '700', TODAY);
+
+    expect(result.ok).toBe(true);
+    const renewed = db.prepare(`SELECT s.id FROM cycles cy JOIN subscriptions s ON s.id = cy.subscription_id
+                                WHERE cy.renewal_date = ?`).all(TODAY) as Array<{ id: number }>;
+    expect(renewed.map(r => r.id)).toEqual([1700]);
+    expect((db.prepare(`SELECT status FROM subscriptions WHERE id = 9700`).get() as { status: string }).status).toBe('CLOSED');
+  });
+});
