@@ -200,7 +200,7 @@ updates, run the renewal/review engine, and generate the Excel delivery sheet.
 - Nightly run writes the sheet for the dashboard and also posts the `.xlsx` to
   the Updates group (`GROUP_SHEET_SEND=0` turns that off). The nightly text
   summary stays off unless `GROUP_NIGHTLY_SUMMARY=1`.
-- Sheets are currently **paused** for the WhatsApp group (`GROUP_SHEETS_PAUSED` in `src/business/delSheet.ts`) until generated sheets match the team's sheets on 95% of rows; while paused, nothing is posted regardless of `GROUP_SHEET_SEND`.
+- All posting to WhatsApp groups (sheets, summaries and replies to "Bot, …") is currently **paused** (`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`) until generated sheets match the team's sheets on about 95% of rows. Group messages are still read and stored. While paused, nothing is posted regardless of `GROUP_SHEET_SEND` or `GROUP_NIGHTLY_SUMMARY`.
 - Personal chats are ignored. Owner sheet DMs stay off unless `OWNER_SHEET_DM=1`.
 
 **Answer quality (degradation chain, safest first):**

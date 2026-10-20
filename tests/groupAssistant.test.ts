@@ -114,7 +114,7 @@ describe('GroupAssistant.handle', () => {
   it('stages updates silently and answers questions in the group', async () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
-      db, sender, groupJid: 'g@g.us', today: () => TODAY
+      db, sender, groupJid: 'g@g.us', today: () => TODAY, groupPostingPaused: false
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
@@ -158,7 +158,7 @@ describe('GroupAssistant.handle', () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
       db, sender, groupJid: 'g@g.us',
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
@@ -172,7 +172,7 @@ describe('GroupAssistant.handle', () => {
     expect(sender.documents[0].filePath).toContain(`del-sheet-${TODAY}.xlsx`);
   });
 
-  it('while sheets are paused, applies updates and points to the dashboard instead of posting the file', async () => {
+  it('while group posting is paused, stores every message and replies to nothing', async () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
       db, sender, groupJid: 'g@g.us',
@@ -180,12 +180,15 @@ describe('GroupAssistant.handle', () => {
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
+    await assistant.handle('919999999999', 'Bot, how many deliveries today?');
     await assistant.handle('919999999999', 'Bot, send sheet for today');
 
-    const status = (db.prepare(`SELECT status FROM subscriptions WHERE customer_id = '100'`).get() as { status: string }).status;
-    expect(status).toBe('HOLD');
+    expect(sender.sent).toHaveLength(0);
     expect(sender.documents).toHaveLength(0);
-    expect(sender.sent.some(m => m.message.includes('ready on the owner dashboard'))).toBe(true);
-    expect(fs.existsSync(`${SHEET_DIR}/del-sheet-${TODAY}.xlsx`)).toBe(true);
+    // All three are kept. The update waits for the nightly run; bot calls are
+    // already marked processed, so they skip Review.
+    expect(stagedCount()).toBe(3);
+    const calls = db.prepare(`SELECT message_text FROM group_messages WHERE processed_at IS NOT NULL ORDER BY id`).all() as Array<{ message_text: string }>;
+    expect(calls.map(c => c.message_text)).toEqual(['Bot, how many deliveries today?', 'Bot, send sheet for today']);
   });
 });

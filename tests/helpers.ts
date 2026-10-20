@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { todayIST } from '../src/business/dates';
 import { DataStore, RecurringOrderUpdate } from '../src/data/dataStore';
 import { MessageSender } from '../src/bot/messageSender';
 import { OllamaClient } from '../src/llm/ollama';
@@ -38,7 +39,7 @@ export class InMemoryDataStore implements DataStore {
   }
 
   async getUpcomingOrderByCustomerPhone(phone: string): Promise<Order | null> {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const upcoming = this.orders
       .filter(o =>
         o.customer_phone === phone &&

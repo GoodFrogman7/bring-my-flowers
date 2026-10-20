@@ -3,7 +3,8 @@ import { BusinessDb } from '../business/db';
 import { MessageSender } from '../bot/messageSender';
 import { OllamaClient } from '../llm/ollama';
 import { processGroupMessages, formatGroupSummary } from '../business/groupUpdates';
-import { GROUP_SHEETS_PAUSED, writeDelSheetDetailed } from '../business/delSheet';
+import { writeDelSheetDetailed } from '../business/delSheet';
+import { GROUP_POSTING_PAUSED } from '../bot/groupSilence';
 import { autoRenewDueSubscriptions, flagDormantForReview } from '../business/renewal';
 import { todayIST, addDays, BUSINESS_TZ, cronFor } from '../business/dates';
 import { envFlag } from '../utils/config';
@@ -22,8 +23,8 @@ export interface GroupUpdatesOptions {
   processTime?: string;
   /** Owner numbers for personal sheet DMs. Only used when OWNER_SHEET_DM=1. */
   ownerDm?: string[];
-  /** Overrides GROUP_SHEETS_PAUSED (tests). */
-  groupSheetsPaused?: boolean;
+  /** Overrides GROUP_POSTING_PAUSED (tests). */
+  groupPostingPaused?: boolean;
   /** Business date as YYYY-MM-DD. Defaults to today in IST. */
   today?: () => string;
 }
@@ -47,23 +48,26 @@ export function ownerSheetDmEnabled(env: NodeJS.ProcessEnv = process.env): boole
 }
 
 /**
- * Whether the nightly .xlsx is posted to the Updates group. Unless paused,
- * on by default; GROUP_SHEET_SEND=0 turns it off.
+ * Whether the nightly .xlsx is posted to the Updates group. Never while group
+ * posting is paused; otherwise on by default, and GROUP_SHEET_SEND=0 turns it off.
  */
 export function groupSheetSendEnabled(
   env: NodeJS.ProcessEnv = process.env,
-  paused: boolean = GROUP_SHEETS_PAUSED
+  paused: boolean = GROUP_POSTING_PAUSED
 ): boolean {
   if (paused) return false;
   return env.GROUP_SHEET_SEND === undefined || envFlag(env.GROUP_SHEET_SEND);
 }
 
 /**
- * Nightly auto-summary text in the Updates group. Off by default so the bot
- * stays quiet unless invoked. Set GROUP_NIGHTLY_SUMMARY=1 to turn it on.
+ * Nightly auto-summary text in the Updates group. Never while group posting is
+ * paused; otherwise off unless GROUP_NIGHTLY_SUMMARY=1.
  */
-export function groupNightlySummaryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return envFlag(env.GROUP_NIGHTLY_SUMMARY);
+export function groupNightlySummaryEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+  paused: boolean = GROUP_POSTING_PAUSED
+): boolean {
+  return !paused && envFlag(env.GROUP_NIGHTLY_SUMMARY);
 }
 
 /**
@@ -97,8 +101,9 @@ export class GroupUpdatesScheduler {
 
   async runOnce(): Promise<BusinessOpsRunResult> {
     const { db, sender, groupJid, ollama, delSheetDir, ownerDm } = this.options;
-    const groupSheetSend = Boolean(sender && groupJid) &&
-      groupSheetSendEnabled(process.env, this.options.groupSheetsPaused ?? GROUP_SHEETS_PAUSED);
+    const paused = this.options.groupPostingPaused ?? GROUP_POSTING_PAUSED;
+    const groupSheetSend = Boolean(sender && groupJid) && groupSheetSendEnabled(process.env, paused);
+    const groupSummary = Boolean(sender && groupJid) && groupNightlySummaryEnabled(process.env, paused);
     const today = this.today();
     const tomorrow = addDays(today, 1);
 
@@ -121,7 +126,7 @@ export class GroupUpdatesScheduler {
     const caption = `Delivery sheet for ${tomorrow} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
       (sheet.manual.length > 0 ? `, ${sheet.manual.length} manual (see Procurement tab)` : '');
 
-    if (sender && groupJid && groupNightlySummaryEnabled()) {
+    if (sender && groupJid && groupSummary) {
       await sender.sendMessage(groupJid, formatGroupSummary(result, today));
     }
 
@@ -150,7 +155,7 @@ export class GroupUpdatesScheduler {
       sheetRows: sheet.rows,
       sheetPath: outPath,
       groupSheetSend,
-      groupNightlySummary: Boolean(sender && groupJid) && groupNightlySummaryEnabled(),
+      groupNightlySummary: groupSummary,
       ownerDm: dmOwners.length
     }, 'Group updates run complete (sheet on disk for dashboard)');
 

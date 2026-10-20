@@ -4,6 +4,7 @@ import { DashboardMessageSender } from './bot/dashboardSender';
 import { TwilioWhatsAppBot } from './bot/twilioWhatsApp';
 import { CloudApiWhatsAppBot } from './bot/cloudApiWhatsApp';
 import { MessageSender } from './bot/messageSender';
+import { GROUP_POSTING_PAUSED } from './bot/groupSilence';
 import { OllamaClient } from './llm/ollama';
 import { ExcelManager } from './data/excelManager';
 import { GoogleSheetsManager } from './data/googleSheetsManager';
@@ -300,10 +301,12 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
     'Mode: business (the real subscription operation)',
     `Datastore: ${dbPath} — ${counts.customers} customers, ${counts.active} active subscriptions`,
     `Transport: ${dashboardMode ? 'dashboard (WhatsApp optional)' : transport}`,
-    `Nightly sheet: dashboard${transport === 'baileys' && updatesGroupJid ? ' + Updates group' : ''}${nightlyDm}`,
+    `Nightly sheet: dashboard${transport === 'baileys' && updatesGroupJid && !GROUP_POSTING_PAUSED ? ' + Updates group' : ''}${nightlyDm}`,
     dashboardMode
       ? 'Updates: paste on dashboard, apply explicitly, then download the sheet'
-      : 'Group bot: answers only when called (Bot, / Flower Bot, / BMF,)',
+      : GROUP_POSTING_PAUSED
+        ? 'Group bot: silent listener, stores every message and posts nothing (GROUP_POSTING_PAUSED)'
+        : 'Group bot: answers only when called (Bot, / Flower Bot, / BMF,)',
     `Owner Q&A: ${qaDescription}`,
     `Dashboard: ${dashboardServer ? `http://localhost:${dashboardPort}` : 'disabled (DASHBOARD_PORT=0)'}`,
     ''

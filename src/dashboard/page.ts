@@ -454,9 +454,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <ul id="settings-how-list">
               <li>Staff posts are <strong>staged</strong> and applied overnight — no reply needed.</li>
               <li>Call the bot: <code>Bot,</code> / <code>Flower Bot,</code> / <code>BMF,</code> + question.</li>
-              <li>Sheets are not posted in the WhatsApp group for now; <code>Bot, send sheet</code> points staff to this dashboard.</li>
+              <li>The bot posts nothing in the WhatsApp group for now (no sheet, summary or replies). Messages are still read and stored; ask questions and get the sheet here.</li>
             </ul>
-            <div class="callout" id="settings-how-callout">Nightly run saves the sheet here. Posting it to the Updates group is paused until sheets reach a 95% match. Personal owner DMs stay off (OWNER_SHEET_DM=0).</div>
+            <div class="callout" id="settings-how-callout">Nightly run saves the sheet here. All posting to the Updates group is paused until sheets reach about a 95% match. Personal owner DMs stay off (OWNER_SHEET_DM=0).</div>
           </div>
           <div class="panel settings-block">
             <h3>Owner questions (read-only)</h3>

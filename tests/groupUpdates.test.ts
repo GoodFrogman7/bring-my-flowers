@@ -287,7 +287,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
@@ -303,7 +303,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
+      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
@@ -317,7 +317,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupSheetsPaused: false
+      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 

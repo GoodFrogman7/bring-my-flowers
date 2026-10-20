@@ -1,8 +1,8 @@
 # Delivery-sheet accuracy: why the bot was ~10–15% off, and what closes the gap
 
-Measured 2026-10-20. Group sheets stay paused (`GROUP_SHEETS_PAUSED` in
-`src/business/delSheet.ts`) until the bot reliably matches the team's own
-sheets on at least 95% of rows.
+Measured 2026-10-20. The bot posts nothing to the WhatsApp group
+(`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`) until it reliably matches
+the team's own sheets on at least 95% of rows.
 
 ## Method
 
@@ -101,7 +101,7 @@ of the 205 that continued.
    3. holds and skips,
    4. resumes,
    5. day moves and re-sends.
-3. **Lift the pause** (`GROUP_SHEETS_PAUSED = false`) once a replay over the
+3. **Lift the pause** (`GROUP_POSTING_PAUSED = false`) once a replay over the
    operating sync interval stays at or above 95%.
 
 To re-run:

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
+import { todayIST } from '../src/business/dates';
 import { OwnerCommandHandler } from '../src/handlers/ownerCommands';
 import { DeliveryNotifier } from '../src/notifications/deliveryNotifier';
 import { DailyOpsScheduler } from '../src/scheduler/dailyOps';
@@ -60,7 +61,7 @@ describe('order lifecycle commands', () => {
   });
 
   it('today reports orders and revenue excluding cancelled', async () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     store.orders.push(order({ order_id: 'ORD-1', date: today, amount: 500 }));
     store.orders.push(order({ order_id: 'ORD-2', date: today, amount: 300, status: 'CANCELED' }));
 
@@ -184,7 +185,7 @@ describe('recurring commands', () => {
 
     await handler.handle(OWNER, 'recurring resume REC-1');
     expect(store.recurring[0].status).toBe('ACTIVE');
-    expect(store.recurring[0].next_date > new Date().toISOString().split('T')[0]).toBe(true);
+    expect(store.recurring[0].next_date > todayIST()).toBe(true);
     expect(customerMessages()[1]).toContain('active again');
   });
 

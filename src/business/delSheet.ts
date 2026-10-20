@@ -13,15 +13,6 @@ import logger from '../utils/logger';
  * recipe applies. Anything else is left empty for the team to assign by hand.
  */
 
-/**
- * No sheet goes to the WhatsApp group, nightly or on request, until generated
- * sheets match the team's own sheets on at least 95% of rows (measured with
- * scripts/replay-accuracy.ts; see docs/ACCURACY.md). This overrides
- * GROUP_SHEET_SEND in .env on purpose. To resume, set it to false in code and
- * redeploy.
- */
-export const GROUP_SHEETS_PAUSED = true;
-
 export const DEL_SHEET_HEADERS = [
   'ID', 'Name', 'Ph. Number', 'Address', 'Zone', 'Day', 'Time Slot', 'Pack', 'Revenue',
   ' Type', 'Remarks', 'Flower Restriction', 'Extra Instruction', 'Final Number of Delivery',

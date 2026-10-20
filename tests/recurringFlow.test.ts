@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { todayIST } from '../src/business/dates';
 import { MessageIntent } from '../src/types';
 import { createMessageHarness, fakeOllama, rose, recurring } from './helpers';
 
@@ -63,7 +64,7 @@ describe('subscription creation flow', () => {
       amount: 500
     });
     expect(store.recurring[0].recurring_id).toMatch(/^REC-/);
-    expect(store.recurring[0].next_date > new Date().toISOString().split('T')[0]).toBe(true);
+    expect(store.recurring[0].next_date > todayIST()).toBe(true);
     expect(sender.lastMessage()).toContain('Subscription confirmed');
   });
 
@@ -153,7 +154,7 @@ describe('subscription management', () => {
 
     await handler.handleMessage(PHONE, 'resume my subscription');
     expect(store.recurring[0].status).toBe('ACTIVE');
-    expect(store.recurring[0].next_date > new Date().toISOString().split('T')[0]).toBe(true);
+    expect(store.recurring[0].next_date > todayIST()).toBe(true);
     expect(sender.lastMessage()).toContain('active again');
   });
 
