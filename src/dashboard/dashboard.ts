@@ -87,9 +87,53 @@ function parseCookies(header = ''): Record<string, string> {
     const i = part.indexOf('=');
     if (i === -1) continue;
     const key = part.slice(0, i).trim();
-    if (key) out[key] = decodeURIComponent(part.slice(i + 1).trim());
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // A malformed cookie must not take every route down; treat it as absent.
+    }
   }
   return out;
+}
+
+const PENDING_TOTAL_SQL = `
+  SELECT COALESCE(SUM(cy.collect), 0) AS n FROM cycles cy
+  JOIN subscriptions s ON cy.subscription_id = s.id
+  WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
+`;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function hostnameOf(host: string): string {
+  return host.replace(/:\d+$/, '').toLowerCase();
+}
+
+/**
+ * Cross-site guard. A POST whose Origin is another site is a forged request
+ * (CSRF). Without a password the console is loopback-only, so any other Host
+ * header means DNS rebinding and is refused too.
+ */
+function sameOriginGuard(loopbackOnly: boolean): express.RequestHandler {
+  return (req, res, next) => {
+    const host = req.headers.host ?? '';
+    if (loopbackOnly && !LOOPBACK_HOSTS.has(hostnameOf(host))) {
+      return sendError(res, 403, 'Forbidden host');
+    }
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && origin) {
+      let originHost = '';
+      try {
+        originHost = new URL(origin).host;
+      } catch {
+        // unparseable Origin: treat as foreign
+      }
+      if (originHost.toLowerCase() !== host.toLowerCase()) {
+        return sendError(res, 403, 'Cross-site request refused');
+      }
+    }
+    next();
+  };
 }
 
 function sendError(res: express.Response, status: number, error: string): void {
@@ -129,6 +173,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
   const consolePassword = (process.env.CONSOLE_PASSWORD || '').trim();
   const mobileAccessEnabled = consolePassword.length > 0;
   const sessions = new Set<string>();
+  app.use(sameOriginGuard(!mobileAccessEnabled));
 
   if (mobileAccessEnabled) {
     app.get('/login', sendHtml(LOGIN_HTML));
@@ -215,7 +260,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
       res.status(201).json({ staged: true, id });
     } catch (error) {
       logger.error({ error }, 'Manual update staging failed');
-      sendError(res, 500, 'Could not save the update â€” check the logs.');
+      sendError(res, 500, 'Could not save the update — check the logs.');
     }
   });
 
@@ -231,7 +276,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
       res.json({ ...result, summary: formatGroupSummary(result, today()) });
     } catch (error) {
       logger.error({ error }, 'Manual update apply failed');
-      sendError(res, 500, 'Could not apply updates â€” check the logs.');
+      sendError(res, 500, 'Could not apply updates — check the logs.');
     } finally {
       manualApplyInFlight = false;
     }
@@ -268,11 +313,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
         byZone
       };
     };
-    const pendingTotal = scalar(`
-      SELECT COALESCE(SUM(cy.collect), 0) AS n FROM cycles cy
-      JOIN subscriptions s ON cy.subscription_id = s.id
-      WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-    `);
+    const pendingTotal = scalar(PENDING_TOTAL_SQL);
     const reviewCount = scalar(`
       SELECT COUNT(*) AS n FROM group_update_log WHERE escalated = 1 AND resolved_at IS NULL
     `);
@@ -322,8 +363,8 @@ export function startDashboard(options: DashboardOptions): http.Server {
       WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
       GROUP BY c.id ORDER BY owed DESC LIMIT 25
     `).all() as Array<{ id: string; name: string; zone: string; phones: string; owed: number }>;
-    const total = rows.reduce((sum, row) => sum + row.owed, 0);
-    res.json({ total, debtors: rows.map(row => ({ ...row, phones: primaryPhone(row.phones) })) });
+    // The list is the top 25; the total covers every debtor.
+    res.json({ total: scalar(PENDING_TOTAL_SQL), debtors: rows.map(row => ({ ...row, phones: primaryPhone(row.phones) })) });
   });
 
   app.get('/api/renewals', (_req, res) => {

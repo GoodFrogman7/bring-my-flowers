@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -136,5 +136,51 @@ describe('owner dashboard', () => {
   it('rejects empty or oversized pasted updates', async () => {
     expect((await request('POST', '/api/updates', { text: '  ' })).status).toBe(400);
     expect((await request('POST', '/api/updates', { text: 'x'.repeat(12001) })).status).toBe(400);
+  });
+
+  it('totals every debtor on the Money tab, not just the 25 listed', async () => {
+    const insertCycle = db.prepare(`INSERT INTO cycles (subscription_id, pack_amount, payment_status, collect)
+                                    VALUES (?, 100, 'PENDING', 100)`);
+    for (let i = 0; i < 30; i++) {
+      const id = `9${i}`;
+      db.prepare(`INSERT INTO customers (id, name) VALUES (?, ?)`).run(id, `Debtor ${i}`);
+      const sub = db.prepare(`INSERT INTO subscriptions (customer_id, status) VALUES (?, 'ACTIVE')`).run(id);
+      insertCycle.run(sub.lastInsertRowid);
+    }
+    const money = await request('GET', '/api/collections');
+    const overview = await request('GET', '/api/overview');
+    expect(money.json.debtors).toHaveLength(25);
+    expect(money.json.total).toBe(1950 + 30 * 100);
+    expect(money.json.total).toBe(overview.json.pendingCollections);
+  });
+
+  it('refuses cross-site POSTs and foreign Host headers', async () => {
+    const forged = await fetch(`${base}/api/updates/apply`, { method: 'POST', headers: { Origin: 'https://evil.example' } });
+    expect(forged.status).toBe(403);
+
+    const sameSite = await fetch(`${base}/api/updates/apply`, { method: 'POST', headers: { Origin: base } });
+    expect(sameSite.status).not.toBe(403);
+
+    const rebound = await new Promise<number>((resolve, reject) => {
+      http.get(`${base}/api/overview`, { headers: { Host: 'attacker.example' } }, res => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      }).on('error', reject);
+    });
+    expect(rebound).toBe(403);
+  });
+
+  it('treats a malformed session cookie as signed out instead of failing every route', async () => {
+    vi.stubEnv('CONSOLE_PASSWORD', 'secret');
+    const guarded = startDashboard({ db, answer: async q => q, port: 0, today: () => TODAY, inputMode: 'dashboard' });
+    try {
+      await new Promise<void>(resolve => guarded.on('listening', resolve));
+      const port = (guarded.address() as AddressInfo).port;
+      const response = await fetch(`http://127.0.0.1:${port}/api/overview`, { headers: { Cookie: 'bmf_session=%E0%A4%A' } });
+      expect(response.status).toBe(401);
+    } finally {
+      vi.unstubAllEnvs();
+      await new Promise<void>(resolve => guarded.close(() => resolve()));
+    }
   });
 });
