@@ -1,18 +1,17 @@
 import { BusinessDb } from './db';
-import { addDays, cycleDates, nextWeekdayAfter, weekdayIndex, weekdayOf } from './dates';
+import { addDays, cycleDates, daysBetween, nextWeekdayAfter, weekdayIndex, weekdayOf } from './dates';
 import { appendRemark } from './actions';
 import logger from '../utils/logger';
 
 /**
- * Create the next cycle for a customer's subscription: 4 weekly deliveries on
- * the fixed day, or 8 biweekly (fixed day + the customer's second day each
- * week). Payment starts PENDING with the full pack to collect. The renewal
- * moment is the business's main revenue leak — this makes saying "renew"
- * enough to lock the next cycle in.
+ * Creates a customer's next cycle: 4 weekly deliveries on the fixed day, or 8
+ * biweekly (fixed day plus the second day each week). Payment starts PENDING
+ * with the full pack to collect. Renewal is the business's main revenue leak,
+ * so saying "renew" alone locks the next cycle in.
  *
- * The new cycle continues the cadence from the previous cycle's last delivery
- * rather than from today: if the nightly sweep missed a few days (bot down),
- * the customer's usual day this week is still kept instead of jumping a week.
+ * The new cycle continues from the previous cycle's last delivery rather than
+ * from today. If the nightly sweep missed a few days, the customer's usual day
+ * this week is still kept instead of jumping a week.
  */
 
 export interface RenewalResult {
@@ -21,25 +20,33 @@ export interface RenewalResult {
   firstDelivery?: string;
 }
 
+interface SubscriptionRow {
+  id: number;
+  package_name: string;
+  pack_amount: number;
+  frequency: string;
+  day: string;
+  day2: string;
+}
+
 export function createNextCycle(db: BusinessDb, customerId: string, today: string): RenewalResult {
   const subscription = db.prepare(`
-    SELECT id, package_name, pack_amount, frequency, day, day2, status
+    SELECT id, package_name, pack_amount, frequency, day, day2
     FROM subscriptions WHERE customer_id = ? ORDER BY id DESC LIMIT 1
-  `).get(customerId) as { id: number; package_name: string; pack_amount: number; frequency: string; day: string; day2: string; status: string } | undefined;
-
+  `).get(customerId) as SubscriptionRow | undefined;
   if (!subscription) {
     return { ok: false, message: `No subscription found for #${customerId}.` };
   }
 
-  // Guard: don't stack cycles if one still has planned deliveries ahead
-  const openDeliveries = db.prepare(`
+  // Don't stack a cycle on top of one that still has deliveries ahead.
+  const { n: planned } = db.prepare(`
     SELECT COUNT(*) AS n FROM deliveries d
     JOIN cycles cy ON d.cycle_id = cy.id
     WHERE cy.subscription_id = ? AND d.status = 'PLANNED'
       AND COALESCE(NULLIF(d.changed_date, ''), d.planned_date) >= ?
   `).get(subscription.id, today) as { n: number };
-  if (openDeliveries.n > 0) {
-    return { ok: false, message: `#${customerId} still has ${openDeliveries.n} planned deliveries — no new cycle created.` };
+  if (planned > 0) {
+    return { ok: false, message: `#${customerId} still has ${planned} planned deliveries — no new cycle created.` };
   }
 
   const biweekly = subscription.frequency === 'BIWEEKLY';
@@ -52,15 +59,15 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
     WHERE cy.subscription_id = ?
   `).get(subscription.id) as { last_date: string | null }).last_date;
 
+  // Day cells like "Thursday n Sunday" don't parse, so fall back to the cadence actually delivered.
   let fixedDay = weekdayIndex(subscription.day);
-  // Day cells like "Thursday n Sunday" don't parse — trust the actual cadence.
   if (fixedDay < 0 && lastDelivery) fixedDay = weekdayOf(lastDelivery);
 
   let firstDate = fixedDay >= 0 ? nextWeekdayAfter(lastDelivery ?? today, fixedDay) : addDays(today, 1);
-  // Today's sheet went out last night — never plan for today or earlier.
+  // Today's sheet has already gone out, so never plan today or earlier.
   while (firstDate <= today) firstDate = addDays(firstDate, 7);
 
-  const createCycle = db.transaction(() => {
+  db.transaction(() => {
     const cycleId = db.prepare(`
       INSERT INTO cycles (subscription_id, renewal_date, deliveries_planned, pack_amount,
                           per_delivery_revenue, payment_status, collect, remarks)
@@ -75,8 +82,7 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
     });
 
     db.prepare(`UPDATE subscriptions SET status = 'ACTIVE' WHERE id = ?`).run(subscription.id);
-  });
-  createCycle();
+  })();
 
   appendRemark(db, customerId, `Renewed - ${deliveriesPlanned} del from ${firstDate}`, today);
   logger.info({ customer: customerId, firstDate, deliveriesPlanned }, 'Renewal cycle created');
@@ -90,23 +96,18 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
 
 export interface AutoRenewSummary {
   renewed: Array<{ customerId: string; name: string; firstDelivery: string }>;
-  /** Dormant longer than `withinDays` — left alone, surfaced for a human to check before resuming. */
+  /** Dormant longer than `withinDays`: left alone, surfaced for a human to check before resuming. */
   flagged: Array<{ customerId: string; name: string; lastDelivery: string; daysSince: number }>;
 }
 
 /**
- * The nightly safety net: real customers essentially never text "renew" —
- * the owner just keeps extending everyone by default. Without this, every
- * subscription silently stops appearing on the delivery sheet the moment its
- * current cycle's deliveries run out. Mirrors `renewalsDue` in
- * paymentRun.ts (same "ACTIVE subscription, last delivery date is in the
- * past" shape) but acts instead of just reporting, and excludes gift
- * subscriptions (G- prefixed IDs) — those are bounded by design and should
- * wait for an explicit renew, not auto-continue forever.
+ * Nightly safety net. Customers almost never text "renew", so without this every
+ * subscription silently drops off the delivery sheet once its cycle runs out.
+ * It mirrors renewalsDue in paymentRun.ts but acts instead of only reporting.
  *
- * Anything dormant longer than `withinDays` is left untouched and flagged
- * instead of renewed, so a subscription that actually lapsed (and was never
- * marked CLOSED) doesn't get silently resurrected.
+ * Gift subscriptions (G- IDs) are excluded: they are bounded by design and wait
+ * for an explicit renew. A subscription dormant longer than `withinDays` is
+ * flagged rather than renewed, so a lapsed one isn't silently resurrected.
  */
 export function autoRenewDueSubscriptions(db: BusinessDb, today: string, withinDays: number = 21): AutoRenewSummary {
   const rows = db.prepare(`
@@ -125,15 +126,13 @@ export function autoRenewDueSubscriptions(db: BusinessDb, today: string, withinD
   const summary: AutoRenewSummary = { renewed: [], flagged: [] };
 
   for (const row of rows) {
-    const daysSince = Math.round(
-      (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${row.last_delivery}T00:00:00Z`).getTime()) / 86400000
-    );
+    const daysSince = daysBetween(row.last_delivery, today);
     if (daysSince > withinDays) {
       summary.flagged.push({ customerId: row.customer_id, name: row.name, lastDelivery: row.last_delivery, daysSince });
       continue;
     }
     const result = createNextCycle(db, row.customer_id, today);
-    if (result.ok && result.firstDelivery) {
+    if (result.firstDelivery) {
       summary.renewed.push({ customerId: row.customer_id, name: row.name, firstDelivery: result.firstDelivery });
     }
   }
@@ -151,13 +150,11 @@ export function autoRenewDueSubscriptions(db: BusinessDb, today: string, withinD
 const DORMANT_TAG = 'auto_renew_dormant';
 
 /**
- * Surface `flagged` (dormant-beyond-window) customers on the owner dashboard's
- * existing Review queue (group_update_log, escalated=1) instead of only the
- * server log — otherwise nobody sees them. Reuses the message-driven
- * review/escalation machinery via a synthetic system "message", since
- * group_update_log requires one; dedupes against any still-open flag for the
- * same customer so a permanently-dormant subscriber doesn't reappear every
- * night the sweep runs.
+ * Puts dormant customers on the owner dashboard's Review queue (group_update_log
+ * with escalated=1), not just in the server log. group_update_log needs a
+ * message row, so each flag gets a synthetic "system" message. Customers who
+ * already have an open flag are skipped, so a permanently dormant subscriber
+ * doesn't reappear every night.
  */
 export function flagDormantForReview(db: BusinessDb, flagged: AutoRenewSummary['flagged'], now: string): number {
   const alreadyOpen = db.prepare(`

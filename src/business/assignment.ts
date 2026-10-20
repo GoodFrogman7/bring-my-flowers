@@ -2,20 +2,19 @@ import { BusinessDb } from './db';
 import logger from '../utils/logger';
 
 /**
- * The flower-assignment engine — the decision the owner makes by hand for
- * every delivery-sheet row each morning. Rules, in priority order:
+ * The flower-assignment engine: the decision the owner makes by hand for each
+ * delivery-sheet row every morning. Rules, in priority order:
  *
- *   1. Restrictions are absolute (allergies) — never violated.
- *   2. Deliveries ALTERNATE seasonal ↔ premium weeks (the pack card's rule);
- *      the week's class is read from the customer's last logged delivery.
- *   3. Never repeat a flower from the customer's last 5 deliveries
- *      (relaxed to last-2 if it would leave no candidate; restrictions never relax).
- *   4. Among valid candidates, pick the CHEAPEST per stem (the owner's
- *      economics: gerbera sells at rose value but costs less).
+ *   1. Restrictions are absolute (allergies) and never relaxed.
+ *   2. Deliveries alternate seasonal and premium weeks (the pack card's rule).
+ *      The week's class comes from the customer's last logged delivery.
+ *   3. Never repeat a flower from the customer's last 5 deliveries, relaxed to
+ *      the last 2 if that leaves no candidate.
+ *   4. Among valid candidates pick the cheapest per stem. Gerbera sells at rose
+ *      value but costs less, so it wins.
  *
- * Packs without a recipe (Corporate, Customized, Delight/Bloom/… until the
- * owner supplies their counts) are left for manual assignment, exactly like
- * today — and reported, never silently guessed.
+ * Packs without a recipe (Corporate, Customized, and Delight/Bloom/… until the
+ * owner supplies counts) stay manual and are reported, never guessed.
  */
 
 export interface FlowerRow {
@@ -48,16 +47,16 @@ interface PremiumSpec {
   groups: PremiumGroup[];
 }
 
-interface PackRecipe {
+export interface PackRecipe {
   packageName: string;
   seasonalStems: number;
   premium: PremiumSpec;
 }
 
 /**
- * Canonical-name matching across the messy spellings in logs and
- * restrictions: "Car" ↔ Carnation, "Glad" ↔ Gladioli, "Rajni ( 14 Inch )" ↔
- * Rajni, "GULDAWARI" ↔ Guldawari, "Sunflowers" ↔ Sunflower.
+ * Free-text spellings of each flower, as they appear in logs and restriction
+ * notes ("Car" for Carnation, "Rajni ( 14 Inch )" for Rajni). Matched as
+ * substrings of a space-padded, lowercased string, so 'car ' doesn't hit "carnation".
  */
 const ALIASES: Record<string, string[]> = {
   'Rajni': ['rajni', 'rajnigandha', 'tuberose'],
@@ -85,13 +84,12 @@ export function matchFlowers(text: string): Set<string> {
   const lower = ` ${text.toLowerCase()} `;
   const matched = new Set<string>();
   for (const [canonical, aliases] of Object.entries(ALIASES)) {
-    if (aliases.some(alias => lower.includes(alias))) {
-      matched.add(canonical);
-      // "lily"-family restriction blocks both lily types
-      if (canonical === 'Lily') {
-        matched.add('Asiatic');
-        matched.add('Oriental');
-      }
+    if (!aliases.some(alias => lower.includes(alias))) continue;
+    matched.add(canonical);
+    // "Lily" restrictions block both lily types.
+    if (canonical === 'Lily') {
+      matched.add('Asiatic');
+      matched.add('Oriental');
     }
   }
   return matched;
@@ -102,15 +100,14 @@ export function loadRecipes(db: BusinessDb): Map<string, PackRecipe> {
     Array<{ package_name: string; seasonal_stems: number; premium_spec: string }>;
   const recipes = new Map<string, PackRecipe>();
   for (const row of rows) {
+    let premium: PremiumSpec;
     try {
-      recipes.set(row.package_name, {
-        packageName: row.package_name,
-        seasonalStems: row.seasonal_stems,
-        premium: JSON.parse(row.premium_spec) as PremiumSpec
-      });
+      premium = JSON.parse(row.premium_spec) as PremiumSpec;
     } catch (error) {
       logger.warn({ error, package: row.package_name }, 'Bad premium_spec JSON; recipe skipped');
+      continue;
     }
+    recipes.set(row.package_name, { packageName: row.package_name, seasonalStems: row.seasonal_stems, premium });
   }
   return recipes;
 }
@@ -119,8 +116,14 @@ export function loadFlowers(db: BusinessDb): FlowerRow[] {
   return db.prepare(`SELECT name, class, sticks_per_bunch, cost_per_bunch, wastage FROM flowers`).all() as FlowerRow[];
 }
 
+/** Infinity when there is no stick count, so such a flower is never preferred. */
 function costPerStem(flower: FlowerRow): number {
   return flower.sticks_per_bunch > 0 ? flower.cost_per_bunch / flower.sticks_per_bunch : Infinity;
+}
+
+/** The first flower with the lowest cost per stem; list order breaks ties. */
+function cheapest(flowers: FlowerRow[]): FlowerRow {
+  return flowers.reduce((best, flower) => (costPerStem(flower) < costPerStem(best) ? flower : best));
 }
 
 export interface AssignmentContext {
@@ -135,21 +138,20 @@ export function assignFlowers(
   recipes: Map<string, PackRecipe>,
   flowers: FlowerRow[]
 ): Assignment {
-  const recipe = recipes.get(context.packageName.trim().toLowerCase());
+  const packName = context.packageName.trim();
+  const recipe = recipes.get(packName.toLowerCase());
   if (!recipe) {
-    return { items: [], weekClass: 'SEASONAL', manualReason: `no recipe for "${context.packageName.trim() || '?'}"` };
+    return { items: [], weekClass: 'SEASONAL', manualReason: `no recipe for "${packName || '?'}"` };
   }
 
   const restricted = matchFlowers(context.restrictions);
   const recentAll = context.preFlowers.map(matchFlowers);
   const lastDelivery = recentAll[recentAll.length - 1] ?? new Set<string>();
+  const premiumNames = new Set(flowers.filter(flower => flower.class === 'PREMIUM').map(flower => flower.name));
 
-  // Alternation: if the last delivery contained any premium flower → seasonal
-  // week now; otherwise premium… unless there's no history (default seasonal).
-  const byName = new Map(flowers.map(flower => [flower.name, flower]));
-  const lastWasPremium = [...lastDelivery].some(name => byName.get(name)?.class === 'PREMIUM');
-  const weekClass: 'SEASONAL' | 'PREMIUM' =
-    recentAll.length === 0 ? 'SEASONAL' : lastWasPremium ? 'SEASONAL' : 'PREMIUM';
+  // Alternate weeks: a premium last delivery makes this week seasonal. No history defaults to seasonal.
+  const lastWasPremium = [...lastDelivery].some(name => premiumNames.has(name));
+  const weekClass = recentAll.length > 0 && !lastWasPremium ? 'PREMIUM' : 'SEASONAL';
 
   const recentUnion = new Set(recentAll.flatMap(set => [...set]));
   const recentLast2 = new Set(recentAll.slice(-2).flatMap(set => [...set]));
@@ -157,15 +159,13 @@ export function assignFlowers(
   const usable = (flower: FlowerRow, avoid: Set<string>) =>
     flower.cost_per_bunch > 0 && !restricted.has(flower.name) && !avoid.has(flower.name);
 
-  const pickCheapest = (candidates: FlowerRow[]): FlowerRow | null => {
-    // Prefer avoiding all of the last 5; relax to last 2 before giving up.
+  // Avoid all of the last 5 first; relax to the last 2 before giving up.
+  const pickCheapest = (candidates: FlowerRow[]): FlowerRow | undefined => {
     for (const avoid of [recentUnion, recentLast2]) {
       const valid = candidates.filter(flower => usable(flower, avoid));
-      if (valid.length > 0) {
-        return valid.sort((a, b) => costPerStem(a) - costPerStem(b))[0];
-      }
+      if (valid.length > 0) return cheapest(valid);
     }
-    return null;
+    return undefined;
   };
 
   if (weekClass === 'SEASONAL') {
@@ -174,7 +174,6 @@ export function assignFlowers(
     return { items: [{ flower: choice.name, sticks: recipe.seasonalStems }], weekClass };
   }
 
-  // PREMIUM week
   const groupChoices: Array<{ item: AssignedItem; stemCost: number }> = [];
   for (const group of recipe.premium.groups) {
     const candidates = flowers.filter(flower => flower.class === 'PREMIUM' && group.flowers.includes(flower.name));
@@ -194,19 +193,17 @@ export function assignFlowers(
   }
 
   if (recipe.premium.mode === 'pick_one') {
-    // The card's "OR": one group only — take the cheapest arrangement
-    const cheapest = groupChoices.sort((a, b) => a.stemCost - b.stemCost)[0];
-    return { items: [cheapest.item], weekClass };
+    // The card's "OR": one group only, so take the cheapest arrangement.
+    const [cheapestChoice] = groupChoices.sort((a, b) => a.stemCost - b.stemCost);
+    return { items: [cheapestChoice.item], weekClass };
   }
 
-  // combine: every group, but the sheet only has three Flower columns
+  // Combine uses every group, but the sheet only has three Flower columns.
   if (groupChoices.length > 3) {
     return { items: [], weekClass, manualReason: 'premium combo needs more than 3 flower lines' };
   }
   return { items: groupChoices.map(choice => choice.item), weekClass };
 }
-
-// ---- Procurement (the owner's Sheet2 "TO BUY" math) ---------------------------
 
 export interface ProcurementLine {
   flower: string;
@@ -216,6 +213,7 @@ export interface ProcurementLine {
   estimatedCost: number;
 }
 
+/** The owner's Sheet2 "TO BUY" math over the auto-assigned rows. */
 export function buildProcurement(assignments: AssignedItem[][], flowers: FlowerRow[]): ProcurementLine[] {
   const byName = new Map(flowers.map(flower => [flower.name, flower]));
   const sticksByFlower = new Map<string, number>();
@@ -224,7 +222,7 @@ export function buildProcurement(assignments: AssignedItem[][], flowers: FlowerR
       sticksByFlower.set(item.flower, (sticksByFlower.get(item.flower) ?? 0) + item.sticks);
     }
   }
-  return [...sticksByFlower.entries()]
+  return [...sticksByFlower]
     .map(([name, sticks]) => {
       const flower = byName.get(name);
       const perBunch = flower?.sticks_per_bunch || 10;

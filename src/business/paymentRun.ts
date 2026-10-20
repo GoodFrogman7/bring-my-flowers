@@ -1,15 +1,12 @@
 import { BusinessDb } from './db';
-import { addDays, ordinal, todayIST } from './dates';
+import { addDays, daysBetween, ordinal, todayIST } from './dates';
 import { PaymentStatus } from './parse';
 
 /**
- * The daily payment-message run — the job Pooja does by hand from the sheet.
- * For every delivery that went out on `date`, produce the owner's two fixed
- * templates (near-verbatim from the call):
- *   received:     "…we have received the payment."
- *   not received: "…we have not received the payment. Kindly pay ₹X…"
- * When the delivery completed the cycle, a renewal line is appended — the
- * revenue moment the owner currently chases from memory.
+ * The daily payment-message run, the job the owner's team otherwise does by hand
+ * from the sheet. For each delivery that went out on `date`, produce the owner's
+ * fixed "received" or "not received" template. A delivery that completes the
+ * cycle also gets the renewal line, the revenue moment the owner chases from memory.
  */
 
 export interface PaymentMessage {
@@ -32,6 +29,14 @@ interface DueDelivery {
   package_name: string;
 }
 
+/** Complimentary, in-process and cancelled payments (corporates, gifts) are never chased. */
+const NOT_CHASED = new Set<PaymentStatus>(['COMPLIMENTARY', 'IN_PROCESS', 'CANCELLED']);
+
+/** The first number of a '//'-separated phone list. */
+function primaryPhone(phones: string): string {
+  return phones.split('//')[0];
+}
+
 export function buildPaymentMessages(db: BusinessDb, date: string): PaymentMessage[] {
   const rows = db.prepare(`
     SELECT c.id AS customer_id, c.name, c.phones,
@@ -50,26 +55,16 @@ export function buildPaymentMessages(db: BusinessDb, date: string): PaymentMessa
   const messages: PaymentMessage[] = [];
 
   for (const row of rows) {
-    // Complimentary / in-process (corporates, gifts) are never chased
-    if (row.payment_status === 'COMPLIMENTARY' || row.payment_status === 'IN_PROCESS' || row.payment_status === 'CANCELLED') {
-      continue;
-    }
+    if (NOT_CHASED.has(row.payment_status)) continue;
 
-    const isLast = row.seq >= row.deliveries_planned;
     const delivery = `${ordinal(row.seq)} of your ${row.deliveries_planned} deliveries`;
+    const received = row.payment_status === 'COMPLETED';
+    let message = received
+      ? `Dear ${row.name}, yesterday we had sent the ${delivery} and we have received the payment. Thank you! 🌸`
+      : `Dear ${row.name}, yesterday we had sent the ${delivery} and we have not received the payment. Kindly pay ₹${row.collect > 0 ? row.collect : row.pack_amount} on this number. 🙏`;
+    let kind: PaymentMessage['kind'] = received ? 'RECEIVED' : 'PAYMENT_DUE';
 
-    let message: string;
-    let kind: PaymentMessage['kind'];
-    if (row.payment_status === 'COMPLETED') {
-      message = `Dear ${row.name}, yesterday we had sent the ${delivery} and we have received the payment. Thank you! 🌸`;
-      kind = 'RECEIVED';
-    } else {
-      const amount = row.collect > 0 ? row.collect : row.pack_amount;
-      message = `Dear ${row.name}, yesterday we had sent the ${delivery} and we have not received the payment. Kindly pay ₹${amount} on this number. 🙏`;
-      kind = 'PAYMENT_DUE';
-    }
-
-    if (isLast) {
+    if (row.seq >= row.deliveries_planned) {
       message += ` This completes your current ${row.package_name} cycle — shall we continue with your next cycle? Just reply "renew". 🌸`;
       kind = 'CYCLE_COMPLETE';
     }
@@ -77,7 +72,7 @@ export function buildPaymentMessages(db: BusinessDb, date: string): PaymentMessa
     messages.push({
       customerId: row.customer_id,
       name: row.name,
-      phone: row.phones.split('//')[0] ?? '',
+      phone: primaryPhone(row.phones),
       kind,
       message
     });
@@ -97,9 +92,8 @@ export interface RenewalDue {
 }
 
 /**
- * Active subscriptions whose latest cycle is fully delivered with no newer
- * cycle behind it — the renewal chase list. Sorted most-recently-finished
- * first (freshest are most likely to renew).
+ * The renewal chase list: active subscriptions whose last delivery fell within
+ * `withinDays` before `asOf`. Freshest first, since they are most likely to renew.
  */
 export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDays: number = 21): RenewalDue[] {
   const rows = db.prepare(`
@@ -121,10 +115,10 @@ export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDay
   return rows.map(row => ({
     customerId: row.customer_id,
     name: row.name,
-    phone: row.phones.split('//')[0] ?? '',
+    phone: primaryPhone(row.phones),
     packageName: row.package_name,
     packAmount: row.pack_amount,
     lastDelivery: row.last_delivery,
-    daysSince: Math.round((new Date(`${asOf}T00:00:00Z`).getTime() - new Date(`${row.last_delivery}T00:00:00Z`).getTime()) / 86400000)
+    daysSince: daysBetween(row.last_delivery, asOf)
   }));
 }

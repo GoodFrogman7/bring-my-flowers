@@ -4,12 +4,12 @@ import { normalizeCustomerId } from './parse';
 import logger from '../utils/logger';
 
 /**
- * Import a Feedback workbook (one tab per delivery date) into delivery_log —
- * the record of which flowers each customer actually received, plus driver,
- * feedback, and cash collected. Powers the last-5-flowers no-repeat rule.
+ * Imports a Feedback workbook (one tab per delivery date) into delivery_log: which
+ * flowers each customer actually received, plus driver, feedback and cash
+ * collected. This feeds the last-5-flowers no-repeat rule.
  *
- * Tabs vary in width across dates, so columns are located by header name,
- * not position. Tab names like "01-06-26", "06-6-26", " 07-06-26" (dd-mm-yy).
+ * Tab widths vary, so columns are found by header name, not position. Tab names
+ * are dd-mm-yy and may carry spaces or single-digit parts ("01-06-26", " 07-6-26").
  */
 
 export interface FeedbackImportReport {
@@ -24,27 +24,28 @@ export function tabNameToDate(name: string): string | null {
   const match = name.trim().match(/^(\d{1,2})-(\d{1,2})-(\d{2,4})$/);
   if (!match) return null;
   const [, dd, mm, yy] = match;
+  const month = Number(mm);
+  const day = Number(dd);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const year = yy.length === 2 ? `20${yy}` : yy;
-  const month = mm.padStart(2, '0');
-  const day = dd.padStart(2, '0');
-  if (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > 31) return null;
-  return `${year}-${month}-${day}`;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function findColumn(headers: string[], name: string, from: number = 0): number {
+function findColumn(headers: string[], name: string): number {
   const target = name.toLowerCase();
-  for (let i = from; i < headers.length; i++) {
-    if (headers[i].trim().toLowerCase() === target) return i;
-  }
-  return -1;
+  return headers.findIndex(header => header.trim().toLowerCase() === target);
+}
+
+/** The trimmed text at `col`, or '' when the column is missing. */
+function textAt(cells: unknown[], col: number): string {
+  return col >= 0 ? String(cells[col] ?? '').trim() : '';
 }
 
 /**
- * The flowers-sent string for a row, in the owner's own format
- * ("Rajni ( 14 Inch ) 16     Grass"). Some tabs carry a pre-combined formula
- * column ("Flower 1 Stick Flower 2 Stick … Consumables") — use it verbatim
- * when present, since it is exactly what his Pre-Flowers lookups display.
- * Otherwise compose flower+stick pairs from the individual columns.
+ * The flowers-sent string for one row, in the owner's own format ("Rajni ( 14 Inch ) 16     Grass").
+ * Some tabs have a pre-combined "Flower 1 Stick … Consumables" column, used verbatim when
+ * present since it is exactly what his Pre-Flowers lookups display. Otherwise the
+ * flower/stick pairs are composed from the individual columns.
  */
 export function combineFlowers(cells: unknown[], headers: string[]): string {
   for (let i = 0; i < headers.length; i++) {
@@ -60,7 +61,7 @@ export function combineFlowers(cells: unknown[], headers: string[]): string {
     if (/^flower\s*\d+$/i.test(header)) {
       const flower = String(cells[i] ?? '').trim();
       if (!flower) continue;
-      // Stick count lives in the next column ("Stick"/"stick")
+      // The stick count sits in the next column.
       const stick = String(cells[i + 1] ?? '').trim();
       parts.push(stick ? `${flower} ${stick}` : flower);
     } else if (/^consumables$/i.test(header)) {
@@ -81,19 +82,18 @@ export function importFeedback(db: BusinessDb, workbookPath: string): FeedbackIm
       (customer_id, date, flowers, consumables, delivered_by, feedback, cash_collected, source)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 
+  // One transaction, so a failed import leaves delivery_log untouched.
   const run = db.transaction(() => {
     for (const tabName of workbook.SheetNames) {
       const date = tabNameToDate(tabName);
-      if (!date) {
+      const grid: unknown[][] = date
+        ? XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[tabName], { header: 1, defval: '' })
+        : [];
+      if (!date || grid.length < 2) {
         report.tabsSkipped.push(tabName);
         continue;
       }
-      const grid = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[tabName], { header: 1, defval: '' });
-      if (grid.length < 2) {
-        report.tabsSkipped.push(tabName);
-        continue;
-      }
-      const headers = (grid[0] as unknown[]).map(h => String(h ?? ''));
+      const headers = grid[0].map(h => String(h ?? ''));
       const idCol = findColumn(headers, 'ID');
       const consumablesCol = findColumn(headers, 'Consumables');
       const deliveredByCol = findColumn(headers, 'Delivered By');
@@ -107,15 +107,14 @@ export function importFeedback(db: BusinessDb, workbookPath: string): FeedbackIm
           report.rowsWithoutId++;
           continue;
         }
-        const flowers = combineFlowers(cells, headers);
-        const cash = Number(paymentCol >= 0 ? cells[paymentCol] : 0);
+        const cash = paymentCol >= 0 ? Number(cells[paymentCol]) : 0;
         insert.run(
           customerId,
           date,
-          flowers,
-          consumablesCol >= 0 ? String(cells[consumablesCol] ?? '').trim() : '',
-          deliveredByCol >= 0 ? String(cells[deliveredByCol] ?? '').trim() : '',
-          feedbackCol >= 0 ? String(cells[feedbackCol] ?? '').trim() : '',
+          combineFlowers(cells, headers),
+          textAt(cells, consumablesCol),
+          textAt(cells, deliveredByCol),
+          textAt(cells, feedbackCol),
           Number.isFinite(cash) ? cash : 0,
           `${source}#${tabName.trim()}`
         );
