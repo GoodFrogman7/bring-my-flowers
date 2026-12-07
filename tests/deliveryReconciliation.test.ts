@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { openDb } from '../src/business/db';
 import { insertGroupMessage, processGroupMessages } from '../src/business/groupUpdates';
-import { deliveryFollowUps, parseFollowUpList } from '../src/business/deliveryFollowUps';
+import { deliveryFollowUps, parseFollowUpList, requiresDispatchReview } from '../src/business/deliveryFollowUps';
 import { GroupAssistant } from '../src/business/groupAssistant';
 import { writeDelSheetDetailed } from '../src/business/delSheet';
 import { enableAssistedReview, decideProposal, preparationSnapshot, stageDeliveryProposals, finalizeSheet } from '../src/business/preparation';
@@ -11,6 +11,62 @@ import * as path from 'path';
 import * as XLSX from 'xlsx';
 
 describe('delivery reconciliation regressions', () => {
+  it('keeps inline dispatch conditions pending, including spelling variants and old NOTE proposals', () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec("INSERT INTO customers(id,name) VALUES ('1','Mira Petal'); INSERT INTO subscriptions(customer_id) VALUES ('1'); INSERT INTO cycles(subscription_id,payment_status,collect) VALUES (1,'PENDING',700);");
+      const conditions = ['no delivery if no payment', 'no delivery of no payemnt', 'no delivery if no collection',
+        'call owner if unpaid', 'chk with me before sending', 'payment before flower handover', 'ask and send'];
+      for (const condition of conditions) {
+        insertGroupMessage(db, 'staff', `Ensure collection\nMira Petal- ${condition}`, '2026-12-02T07:25:00Z');
+      }
+      insertGroupMessage(db, 'staff', 'Pls speak to me before sending\nMira Petal', '2026-12-02T07:25:00Z');
+      stageDeliveryProposals(db, '2026-12-02');
+      const draft = preparationSnapshot(db, '2026-12-02');
+      expect(draft.proposals).toHaveLength(conditions.length + 1);
+      expect(draft.proposals.every(p => p.action === 'REVIEW')).toBe(true);
+      expect(draft.proposals.every(p => p.requiresDispatchReview === true)).toBe(true);
+      expect(draft.proposals.every(p => p.quoted_text === null)).toBe(true);
+      for (const proposal of draft.proposals) {
+        expect(() => decideProposal(db, proposal.id, { decision: 'APPLY', action: 'NOTE', note: 'Collect cash', reason: 'Checked' }, draft.date)).toThrow('delivery condition');
+      }
+      // Existing proposals from older builds cannot bypass the source guard.
+      db.prepare("UPDATE delivery_proposals SET action='NOTE', note='Collect cash' WHERE id=?").run(draft.proposals[0].id);
+      expect(() => decideProposal(db, draft.proposals[0].id, { decision: 'APPLY', reason: 'Checked' }, draft.date)).toThrow('delivery condition');
+      const pending = preparationSnapshot(db, draft.date);
+      expect(pending.pending).toBe(conditions.length + 1);
+      expect(() => finalizeSheet(db, pending.date, pending.token)).toThrow('pending');
+      expect(db.prepare('SELECT status FROM subscriptions').get()).toEqual({ status: 'ACTIVE' });
+      expect(db.prepare('SELECT payment_status,collect FROM cycles').get()).toEqual({ payment_status: 'PENDING', collect: 700 });
+      expect(db.prepare('SELECT count(*) n FROM delivery_notes').get()).toEqual({ n: 0 });
+      // An explicit human resolution retains its evidence/reason in the audit.
+      decideProposal(db, draft.proposals[0].id, { decision: 'IGNORE', reason: 'Owner confirmed this instruction was superseded; reviewed source record.' }, draft.date);
+      expect(db.prepare('SELECT decision_reason FROM delivery_proposals WHERE id=?').get(draft.proposals[0].id)).toEqual({ decision_reason: 'Owner confirmed this instruction was superseded; reviewed source record.' });
+    } finally { db.close(); }
+  });
+
+  it('keeps ordinary collection reminders distinct from dispatch conditions', () => {
+    for (const note of ['Cash collection: Mira Petal', 'Ensure collection: Mira Petal- cash',
+      'Mira Petal- 700 for flowers sent last week', 'Mira Petal- cash collection on arrival']) {
+      expect(requiresDispatchReview(note)).toBe(false);
+    }
+  });
+
+  it('does not allow an unpaid HDTNP hold to be cleared as a collection note', () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec("INSERT INTO customers(id,name) VALUES ('1','Mira Petal'); INSERT INTO subscriptions(customer_id) VALUES ('1');");
+      insertGroupMessage(db, 'staff', 'HDTNP\nMira Petal', '2026-12-02T07:25:00Z');
+      stageDeliveryProposals(db, '2026-12-02');
+      const proposal = preparationSnapshot(db, '2026-12-02').proposals[0];
+      expect(proposal).toMatchObject({ action: 'HOLD', requiresDispatchReview: true });
+      expect(() => decideProposal(db, proposal.id, { decision: 'APPLY', action: 'NOTE', note: 'Collect cash', reason: 'Checked' }, '2026-12-02')).toThrow('delivery condition');
+      expect(db.prepare('SELECT status FROM subscriptions').get()).toEqual({ status: 'ACTIVE' });
+      decideProposal(db, proposal.id, { decision: 'APPLY', reason: 'Staff confirmed an ongoing unpaid hold today' }, '2026-12-02');
+      expect(db.prepare('SELECT status FROM subscriptions').get()).toEqual({ status: 'HOLD' });
+    } finally { db.close(); }
+  });
+
   it('separates collection, hold, cash and conditional-handover sections without holding later names', () => {
     const db = openDb(':memory:');
     try {

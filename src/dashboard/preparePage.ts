@@ -23,9 +23,10 @@ function field(label,input){const n=el('label',label);n.append(input);return n;}
 function renderProposal(p){
  const box=el('section');box.className='card';box.append(el('h3',p.suggested_name||'Customer needs identification'));
  box.append(el('p','Message #'+p.message_id+' · '+p.received_at));box.append(el('pre',p.source_text));
+ if(p.requiresDispatchReview){const warning=el('p','Delivery condition: check the payment or owner clearance before resolving this item. An ordinary note cannot clear it. Only choose Hold if an ongoing subscription hold is intended. If the condition was resolved or superseded, use Ignore and record the evidence in the decision reason.');warning.className='error';box.append(warning);}
  const source=el('details');source.append(el('summary','Full message and reply context'));source.append(el('pre',p.message_text));if(p.quoted_text)source.append(el('pre','Quoted message:\n'+p.quoted_text));box.append(source);
  const fields=el('div');fields.className='fields';const customer=el('select');customer.append(new Option('Select customer',''));customers.forEach(c=>customer.append(new Option(c.name+' (#'+c.id+')',c.id)));customer.value=p.customer_id;
- const action=el('select');[['REVIEW','Choose action'],['HOLD','Hold subscription'],['RESUME','Resume subscription'],['SKIP','Skip weeks'],['RESCHEDULE','Reschedule next delivery'],['NOTE','Delivery instruction']].forEach(a=>action.append(new Option(a[1],a[0])));action.value=p.action;
+ const action=el('select');[['REVIEW','Choose action'],['HOLD','Hold subscription'],['RESUME','Resume subscription'],['SKIP','Skip weeks'],['RESCHEDULE','Reschedule next delivery'],['NOTE','Delivery instruction']].filter(a=>!p.requiresDispatchReview||a[0]!=='NOTE').forEach(a=>action.append(new Option(a[1],a[0])));action.value=p.requiresDispatchReview&&p.action==='NOTE'?'REVIEW':p.action;
  const date=el('input');date.type='date';date.value=['HOLD','RESUME'].includes(p.action)?today:p.effective_date;
  action.onchange=()=>{if(['HOLD','RESUME'].includes(action.value))date.value=today;};
  const weeks=el('input');weeks.type='number';weeks.min='1';weeks.max='12';weeks.value=p.weeks;

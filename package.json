@@ -28,6 +28,7 @@
     "ai:evaluate": "ts-node scripts/local-ai-acceptance.ts",
     "ai:probe": "ts-node scripts/local-ai-probe.ts",
     "ai:export-examples": "ts-node scripts/export-ai-examples.ts",
+    "evidence:whatsapp": "ts-node scripts/validate-whatsapp-evidence.ts",
     "sandbox": "ts-node scripts/business-sandbox.ts",
     "test:sandbox": "ts-node scripts/business-sandbox.ts --smoke",
     "install:console": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-business-console.ps1",

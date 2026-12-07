@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as XLSX from 'xlsx';
 import { BusinessDb } from './db';
 import { applyInstruction, CustomerRecord } from './actions';
-import { parseFollowUpList, exactFollowUpCustomers, deliveryFollowUps } from './deliveryFollowUps';
+import { parseFollowUpList, exactFollowUpCustomers, deliveryFollowUps, requiresDispatchReview } from './deliveryFollowUps';
 import { loadFlowers } from './assignment';
 import { dueRows, writeDelSheetDetailed } from './delSheet';
 import { Instruction } from './instructions';
@@ -41,7 +41,8 @@ export function stageDeliveryProposals(db: BusinessDb, date: string): number {
           consumed.add(entry.lineNumber);
           consumed.add(entry.sectionLineNumber);
           entries.push({ text: `${entry.section}: ${entry.instruction}`, name: entry.name,
-            action: /^hdtnp$/i.test(entry.section) ? (entry.name === entry.instruction ? 'HOLD' : 'REVIEW') : 'NOTE',
+            action: /^hdtnp$/i.test(entry.section) ? (entry.name === entry.instruction ? 'HOLD' : 'REVIEW')
+              : requiresDispatchReview(`${entry.section}: ${entry.instruction}`) ? 'REVIEW' : 'NOTE',
             weeks: 1, lineNumber: entry.lineNumber });
         }
       }
@@ -97,6 +98,11 @@ export function decideProposal(db: BusinessDb, id: number, input: ProposalDecisi
       if (!['HOLD','RESUME','SKIP','RESCHEDULE','NOTE'].includes(action)) throw new Error('Choose a supported action; incomplete orders must be handled separately');
       before = { customer, subscriptions: db.prepare('SELECT * FROM subscriptions WHERE customer_id=?').all(customerId) };
       if (action === 'NOTE') {
+        // Also protect proposals staged by older builds. Changing the action or
+        // note text must not erase the condition preserved in the source.
+        if (requiresDispatchReview(proposal.source_text) || requiresDispatchReview(note)) {
+          throw new Error('Resolve the delivery condition explicitly; it cannot be confirmed as an ordinary note. Confirm the appropriate schedule action, or Ignore with a reason explaining the evidence and resolution.');
+        }
         if (!note || note.length > 2000) throw new Error('Add a delivery instruction of at most 2,000 characters');
         db.prepare('INSERT INTO delivery_notes(proposal_id,customer_id,date,note) VALUES(?,?,?,?)').run(id,customerId,date,note);
         result = { note, date };
@@ -129,8 +135,9 @@ export function preparationSnapshot(db: BusinessDb, date: string) {
   const rows = dueRows(db,date);
   // Earlier unresolved instructions can still affect this date; don't hide them.
   const proposals = db.prepare(`SELECT p.*,m.message_text,m.received_at,m.reply_to_external_id,
-    (SELECT message_text FROM group_messages parent WHERE parent.external_message_id=m.reply_to_external_id LIMIT 1) quoted_text
+    (SELECT message_text FROM group_messages parent WHERE m.reply_to_external_id<>'' AND parent.external_message_id=m.reply_to_external_id LIMIT 1) quoted_text
     FROM delivery_proposals p JOIN group_messages m ON m.id=p.message_id WHERE p.effective_date<=? ORDER BY p.id`).all(date) as any[];
+  for (const proposal of proposals) proposal.requiresDispatchReview = requiresDispatchReview(proposal.source_text) || requiresDispatchReview(proposal.note);
   const pending = proposals.filter(p => p.status === 'PENDING').length;
   const unprocessed = db.prepare('SELECT id,message_text,received_at FROM group_messages WHERE processed_at IS NULL ORDER BY id').all();
   // Old escalations have no per-line proposals. They remain review obligations;

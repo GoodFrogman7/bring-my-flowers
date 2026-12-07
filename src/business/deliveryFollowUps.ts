@@ -23,6 +23,20 @@ export interface ParsedFollowUp {
   sectionLineNumber: number;
 }
 
+/** A dispatch condition is a review obligation, never an ordinary driver note.
+ * Deliberately conservative: false positives can be resolved with an audited
+ * decision, while a missed condition could release an unpaid delivery. */
+export function requiresDispatchReview(text: string): boolean {
+  const value = clean(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ');
+  return /\bhdtnp\b/.test(value)
+    || /\b(?:no|not|never|stop|hold|don t|dont|do not)\s+(?:the\s+)?(?:delivery|deliver|send|sending|handover)\b/.test(value)
+    || /\b(?:payment|payemnt|paymnt|collection|cash|paid)\b.*\b(?:before|prior to|first|unless|if)\b/.test(value)
+    || /\b(?:deliver\w*|send\w*|handover)\b.*\b(?:if|unless|after|only)\b/.test(value)
+    || /\b(?:if|unless)\b.*\b(?:pay\w*|paid|unpaid|collection|cash)\b/.test(value)
+    || /\b(?:before|prior to)\s+(?:flower\w*\s+|fower\w*\s+)?(?:send\w*|deliver\w*|handover)\b/.test(value)
+    || /\b(?:ask|check|chk|speak|call|confirm|consult)\b.*\b(?:me|owner|before|send\w*|deliver\w*)\b/.test(value);
+}
+
 /** Preserve operational lists verbatim. Owner confirmed on 2026-10-14:
  * HDTNP means "hold did not pay". Collection requests remain distinct. */
 export function parseFollowUpList(text: string): ParsedFollowUp[] {
