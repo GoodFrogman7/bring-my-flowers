@@ -15,7 +15,7 @@ This records the delivered local preview, not acceptance of a current operating 
 | Check | Result |
 |---|---|
 | `npm run build` | Passed on Windows, Node.js 24.16.0 |
-| `npm test -- --run` | 512 tests passed in 37 files |
+| `npm test -- --run` | 515 tests passed in 37 files |
 | Inherited `npm run test:local-agent` with `OLLAMA_MODEL=bmf-owner:v1` | Passed real-model dashboard lookups, follow-up, balance, preview, and no-write checks |
 | `npm run ai:evaluate` | 10/10 application cases passed with the actual local model available; deterministic guards and outage fallback also exercised |
 | Acceptance database invariants | Query-only connection, identical before/after fingerprint and write count |
@@ -32,6 +32,8 @@ An additional running-preview question, “What does HDTNP mean?”, exposed a w
 
 After restarting the preview with this fix, the same HTTP chat request returned the correct Holds answer in 106 ms. The health endpoint still reported dashboard mode, the isolated preview copy, and all three automatic send flags disabled. Independent preparation checks returned HTTP 409 for finalization with 1,914 unresolved legacy reviews, while the original database hash remained unchanged.
 
+Fresh WhatsApp evidence exposed a follow-up section-boundary defect: collection and conditional-handover sections after HDTNP were being classified under the preceding hold heading. Whole collection-only/cash-collection headings now create collection notes. Conditional-handover and unknown formatted headings stop the preceding section and remain mandatory review. Synthetic regressions verify the intended holds, physical source-line positions, unchanged payments, repeated-ingestion behavior, and blocked finalization while conditions remain unresolved. A read-only check of the real source message reduced its HDTNP classification from 20 entries to the intended two names. The full 515-test suite and TypeScript build passed after this fix.
+
 The earlier standalone model protocol probe passed 3/6 under its different prompt/schema. It remains a recorded failure. The application's guards and deterministic business queries are part of the system being validated; these results do not mean the underlying model is perfectly accurate. Synthetic checks do not measure agreement with Pooja's current sheet.
 
 ## Runtime and data limits
@@ -41,5 +43,7 @@ Local Ollama reports version 0.9.0. `bmf-owner:v1` is a configured alias of inst
 The raw probe measured about 44 seconds for its cold first request and 0.8–2.5 seconds warm. The latest ten-case application acceptance observed model-backed cases around 1.2–2.3 seconds and deterministic guards in milliseconds; a preceding rerun took 16 seconds for its cold first request. These are small single-run observations, not a performance service level.
 
 The copied business source contains 2,061 stored messages, latest `2026-10-29T17:19:53Z`, and 4,553 imported feedback/log rows through `2026-08-11`. There are 1,914 unresolved legacy review entries. Imported feedback rows are not automatically verified delivery completions. Current-source collection and backlog reconciliation remain necessary. A finalization guard prevents ignoring legacy unresolved instructions.
+
+On December 7, the already authenticated WhatsApp Web Updates conversation supplied a separate private capture of 1,697 distinct nonempty message records, with displayed headers spanning October 29–December 7. This browser capture is not a complete-history guarantee: some media-only records lack dated headers, displayed timezone and quote boundaries need validation, and spreadsheet attachments were not recovered. It has not been imported into the business database or applied as customer instructions. The unchanged database freshness warnings remain appropriate. Private capture files and audits are excluded from Git.
 
 Private readiness, model-probe and acceptance reports live under `.local-ai/`, alongside the isolated preview database. They are excluded from Git and release ZIPs. No production database migration, operational send, cloud-model fallback or GitHub push was performed.

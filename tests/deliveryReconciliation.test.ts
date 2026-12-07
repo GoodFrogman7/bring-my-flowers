@@ -4,13 +4,88 @@ import { insertGroupMessage, processGroupMessages } from '../src/business/groupU
 import { deliveryFollowUps, parseFollowUpList } from '../src/business/deliveryFollowUps';
 import { GroupAssistant } from '../src/business/groupAssistant';
 import { writeDelSheetDetailed } from '../src/business/delSheet';
-import { enableAssistedReview, decideProposal, preparationSnapshot } from '../src/business/preparation';
+import { enableAssistedReview, decideProposal, preparationSnapshot, stageDeliveryProposals, finalizeSheet } from '../src/business/preparation';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as XLSX from 'xlsx';
 
 describe('delivery reconciliation regressions', () => {
+  it('separates collection, hold, cash and conditional-handover sections without holding later names', () => {
+    const db = openDb(':memory:');
+    try {
+      const names = ['Mira Petal', 'Noor Fern', 'Ravi Bloom', 'Tara Willow', 'Ira Blossom', 'Asha Meadow'];
+      for (const [index, name] of names.entries()) {
+        db.prepare('INSERT INTO customers(id,name) VALUES (?,?)').run(String(index + 1), name);
+        db.prepare('INSERT INTO subscriptions(customer_id) VALUES (?)').run(String(index + 1));
+        db.prepare("INSERT INTO cycles(subscription_id,payment_status,collect) VALUES (?,'PENDING',100)").run(index + 1);
+      }
+      const lines = [
+        'Collection only', '', 'Mira Petal', '', 'Noor Fern', '', '',
+        'HDTNP', '', 'Ravi Bloom', '', '',
+        'Cash collection', '', 'Tara Willow', '', 'Ira Blossom', '', 'Tara Willow', '', '',
+        'Please take payment before fower handover', '', 'Asha Meadow'
+      ];
+      const messageId = insertGroupMessage(db, 'staff', lines.join('\n'), '2026-12-02T07:25:00Z');
+      const before = db.prepare('SELECT customer_id,status FROM subscriptions ORDER BY id').all();
+      const payments = db.prepare('SELECT payment_status,collect FROM cycles ORDER BY id').all();
+      enableAssistedReview(db);
+      stageDeliveryProposals(db, '2026-12-02');
+      const draft = preparationSnapshot(db, '2026-12-02');
+      expect(draft.proposals.map(p => ({ line: p.line_number, action: p.action, source: p.source_text }))).toEqual([
+        { line: 2, action: 'NOTE', source: 'Collection only: Mira Petal' },
+        { line: 4, action: 'NOTE', source: 'Collection only: Noor Fern' },
+        { line: 9, action: 'HOLD', source: 'HDTNP: Ravi Bloom' },
+        { line: 14, action: 'NOTE', source: 'Cash collection: Tara Willow' },
+        { line: 16, action: 'NOTE', source: 'Cash collection: Ira Blossom' },
+        { line: 18, action: 'NOTE', source: 'Cash collection: Tara Willow' },
+        { line: 21, action: 'REVIEW', source: 'Please take payment before fower handover' },
+        { line: 23, action: 'REVIEW', source: 'Asha Meadow' }
+      ]);
+      expect(db.prepare('SELECT customer_id,status FROM subscriptions ORDER BY id').all()).toEqual(before);
+      expect(db.prepare('SELECT payment_status,collect FROM cycles ORDER BY id').all()).toEqual(payments);
+      // Confirming the ordinary instructions still cannot finalize the sheet
+      // while the conditional handover's original lines remain unresolved.
+      for (const proposal of draft.proposals.filter(p => p.action !== 'REVIEW')) {
+        decideProposal(db, proposal.id, { decision: 'APPLY', reason: 'Synthetic staff confirmation' }, '2026-12-02');
+      }
+      const reviewed = preparationSnapshot(db, '2026-12-02');
+      expect(reviewed.pending).toBe(2);
+      expect(() => finalizeSheet(db, reviewed.date, reviewed.token)).toThrow('pending');
+      expect(db.prepare("SELECT customer_id FROM subscriptions WHERE status='HOLD'").all()).toEqual([{ customer_id: '3' }]);
+      expect(db.prepare('SELECT payment_status,collect FROM cycles ORDER BY id').all()).toEqual(payments);
+      // A repeated import keeps each physical line, including the duplicate cash
+      // collection name, and does not add or reapply any proposals.
+      db.prepare('UPDATE group_messages SET processed_at=NULL WHERE id=?').run(messageId);
+      stageDeliveryProposals(db, '2026-12-02');
+      expect(preparationSnapshot(db, '2026-12-02').proposals).toHaveLength(8);
+    } finally { db.close(); }
+  });
+
+  it('recognizes only whole collection headings and keeps physical source positions', () => {
+    const rows = parseFollowUpList('*Collection only:*\n\n- Mira Petal\n*HDTNP :*\nRavi Bloom\nCash collection:\nNoor Fern- 700 for flowers sent last week');
+    expect(rows.map(row => ({ section: row.section, name: row.name, line: row.lineNumber, header: row.sectionLineNumber }))).toEqual([
+      { section: 'Collection only', name: 'Mira Petal', line: 2, header: 0 },
+      { section: 'HDTNP', name: 'Ravi Bloom', line: 4, header: 3 },
+      { section: 'Cash collection', name: 'Noor Fern', line: 6, header: 5 }
+    ]);
+    expect(rows[2].instruction).toBe('Noor Fern- 700 for flowers sent last week');
+    // A customer line mentioning collection is not itself a heading.
+    expect(parseFollowUpList('Ensure collection\nMira Petal- cash collection on arrival')).toHaveLength(1);
+  });
+
+  it('does not carry an HDTNP section across conditional or unknown headings', () => {
+    for (const boundary of ['Please take payment before fower handover', 'Please take payment before flower handover',
+      'Payment before handover', 'Driver notes:', '*Other arrangements*', '- ⁠*Other arrangements*', '_Other arrangements_', '\n\nUnrecognized arrangements']) {
+      const lines = ['HDTNP', 'Mira Petal', boundary, 'Noor Fern', 'Cash collection', 'Ravi Bloom'].join('\n');
+      const parsed = parseFollowUpList(lines);
+      expect(parsed.map(row => ({ section: row.section, name: row.name }))).toEqual([
+        { section: 'HDTNP', name: 'Mira Petal' },
+        { section: 'Cash collection', name: 'Ravi Bloom' }
+      ]);
+    }
+  });
+
   it('applies HDTNP only after human confirmation without holding collection-only or ambiguous customers', async () => {
     const db = openDb(':memory:');
     db.exec(`INSERT INTO customers (id,name) VALUES ('1','Himabindu Kanchan'),('2','Gagan Ahluwalia'),('3','Priya'),('4','Priya'),('5','Hardik Shah');

@@ -29,17 +29,40 @@ export function parseFollowUpList(text: string): ParsedFollowUp[] {
   const result: ParsedFollowUp[] = [];
   let section = '';
   let sectionLineNumber = -1;
+  let blankLines = 0;
+  let hasSectionEntries = false;
   for (const [lineNumber, raw] of text.split(/\r?\n/).entries()) {
     const line = clean(raw).replace(/^[-•]\s*/, '');
-    if (!line) continue;
-    if (/^(hdtnp|ensure (collection|payment)|today timing|pls speak to me before sending)\s*:?[\s]*$/i.test(line)) {
-      section = line.replace(/:$/, '');
+    if (!line) {
+      // WhatsApp lists often have one blank line between names. A paragraph
+      // break after entries ends the section; do not carry a hold across it.
+      if (++blankLines >= 2 && hasSectionEntries) section = '';
+      continue;
+    }
+    blankLines = 0;
+    if (/^(hdtnp|ensure (collection|payment)|collection only|cash collection|today timing|pls speak to me before sending)\s*:?$/i.test(line)) {
+      section = line.replace(/\s*:$/, '').trim();
       sectionLineNumber = lineNumber;
+      hasSectionEntries = false;
+      continue;
+    }
+    // These headings are intentionally not parsed into NOTE/HOLD entries.
+    // Preparation retains every unconsumed physical line as mandatory REVIEW,
+    // including the original heading, so a condition cannot become a hold or
+    // a claim of payment. The spelling of "flower" is immaterial here.
+    const conditionalPayment = /^(?:(?:please|pls)\s+)?(?:(?:take|collect|ensure)\s+)?payment\s+(?:before|prior to)\b/i.test(line);
+    const markup = raw.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim().replace(/^[-•]\s*/, '');
+    const markedHeading = /:\s*$/.test(line) || /^(?:\*{1,2}[^*]+\*{1,2}|_{1,2}[^_]+_{1,2})\s*:?$/.test(markup);
+    if (conditionalPayment || markedHeading) {
+      section = '';
+      sectionLineNumber = -1;
+      hasSectionEntries = false;
       continue;
     }
     if (!section) continue;
     const name = line.split(/\s*[-–—(:]\s*/)[0].trim();
     result.push({ section, instruction: line, name, lineNumber, sectionLineNumber });
+    hasSectionEntries = true;
   }
   return result;
 }
