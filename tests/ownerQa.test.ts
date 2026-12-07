@@ -10,6 +10,27 @@ const config = { endpoint: 'http://127.0.0.1:11434', model: 'llama3.2:3b', timeo
 afterEach(() => vi.restoreAllMocks());
 
 describe('owner assistant configuration', () => {
+  it('answers the confirmed HDTNP definition without model inference or a change draft', async () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec("INSERT INTO customers(id,name) VALUES ('1','Mira Petal'); INSERT INTO subscriptions(customer_id,status) VALUES ('1','ACTIVE')");
+      const qa = createOwnerQa(config, { LLM_PROVIDER: 'ollama' });
+      const plan = vi.spyOn(qa.localModel!, 'plan').mockRejectedValue(new LocalOllamaError('unavailable', 'offline'));
+      const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', ...qa });
+      db.pragma('query_only = ON');
+      const before = db.prepare('SELECT total_changes()').pluck().get();
+      const result = await assistant.answerDetailed('What does HDTNP mean?', '2026-12-07');
+      expect(result.answer).toMatch(/hold did not pay/i);
+      expect(result.sources).toContain('Shop handbook · Holds');
+      expect(result.mode).toBe('local-tools');
+      expect(result.draft).toBeUndefined();
+      expect(plan).not.toHaveBeenCalled();
+      expect(db.prepare('SELECT status FROM subscriptions').pluck().get()).toBe('ACTIVE');
+      expect(db.prepare('SELECT COUNT(*) FROM group_messages').pluck().get()).toBe(0);
+      expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+    } finally { db.close(); }
+  });
+
   it('previews a direct hold even with the model offline, without changing the subscription', async () => {
     const db = openDb(':memory:');
     try {

@@ -228,6 +228,12 @@ async function main(): Promise<void> {
         assert.match(reply.answer, /indefinitely/i, 'The hold preview must explain its duration.');
       });
     }
+    await check('hdtnp-definition', 'What does HDTNP mean?', reply => {
+      assert.match(reply.answer, /hold did not pay/i, 'HDTNP must use the owner-confirmed business definition.');
+      mustHaveSource(reply, 'Shop handbook · Holds');
+      assert.equal(reply.mode, 'local-tools', 'The confirmed definition must not depend on model inference.');
+      assert.equal(reply.draft, undefined, 'A definition question must not become a staff change draft.');
+    });
     await check('ambiguous-customer', 'How much does Noor owe?', reply => {
       assert.match(reply.answer, /customer ID/i, 'An ambiguous name must require the correct customer ID.');
       assert.ok(reply.answer.includes('Noor Fern') && reply.answer.includes('Noor Willow'), 'Both matching customers must be shown.');
@@ -291,7 +297,7 @@ async function main(): Promise<void> {
     ...evaluationMetadata(root, modelName),
     startedAt, completedAt: new Date().toISOString(),
     passed, failed: cases.length - passed,
-    allPassed: !fatalError && cases.length === 9 && passed === 9,
+    allPassed: !fatalError && cases.length === 10 && passed === 10,
     databaseBefore: before, databaseAfter: after, outboundAttempts,
     cases, ...(fatalError ? { fatalError } : {})
   };

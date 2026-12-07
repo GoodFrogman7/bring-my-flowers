@@ -20,9 +20,23 @@ interface Lookup {
 }
 type Plan = { action: 'lookup'; calls: Lookup[] } | { action: 'preview' | 'unsupported' | 'clarify'; reason?: string };
 
+function isBusinessTermQuestion(question: string): boolean {
+  // Match a whole definition question, never a customer list or a second request.
+  const text = question.trim().replace(/[ \t]+/g, ' ').replace(/^(?:please|pls|plz) /i, '');
+  return /^(?:what does HDTNP (?:mean|stand for)|what is HDTNP|(?:define|explain) HDTNP|(?:meaning|definition|full form) of HDTNP|HDTNP(?: (?:meaning|definition|full form|ka matlab(?: kya hai)?))?)[?!.]*$/i.test(text);
+}
+
+/** Owner-confirmed terminology comes from the editable handbook, even offline. */
+export function answerBusinessTermQuestion(context: QaToolContext, question: string): OwnerAnswer | null {
+  if (!isBusinessTermQuestion(question)) return null;
+  const result = runLocalTool(context, 'get_shop_policy', { topic: 'holds' });
+  return { mode: 'local-tools', answer: result.answer, sources: [result.source] };
+}
+
 /** Explicit staff commands always enter the existing read-only preview parser.
  * Policy questions stay on the lookup path; this never authorizes a write. */
 export function isStaffInstruction(question: string): boolean {
+  if (isBusinessTermQuestion(question)) return false;
   const text = question.trim().replace(/^(?:please|pls|plz)\s+/i, '');
   if (/^(?:hold|resume|skip|renewal|cancellation)\s+(?:policy|policies|rules?|procedure|meaning)\b/i.test(text)) return false;
   return /^(?:hold|resume|skip|reschedule|renew|cancel|pause|stop|mark)\s+\S/i.test(text)
@@ -214,6 +228,7 @@ function policyTopic(question: string): string | undefined {
 /** For a compound request, these explicit intents let us detect or fill a
  * dropped clause, without adding a second model turn or guessing a new entity. */
 function explicitLookup(clause: string): Lookup | undefined {
+  if (isBusinessTermQuestion(clause)) return { name: 'get_shop_policy', input: { topic: 'holds' } };
   const customer = namedBalance(clause);
   if (customer) return customer;
   const topic = policyTopic(clause);
@@ -349,6 +364,8 @@ export async function answerLocalQuestion(
   history: readonly string[] = []
 ): Promise<OwnerAnswer> {
   if (!question.trim() || question.length > MAX_QUESTION_CHARS) throw new Error('Invalid question length.');
+  const term = answerBusinessTermQuestion(context, question);
+  if (term) return term;
   if (isStaffInstruction(question)) return previewGroupUpdate(context.db, question, context.today);
   if (unsupportedMetric.test(question)) return { mode: 'local-tools', answer: unsupported };
   const evidence = answerEvidenceQuestion(context, question, history);

@@ -17,7 +17,7 @@ Implemented components:
 | `scripts/recover-owner-agent.ps1` | Verify the exact archive SHA-256 and bundle before importing its branch | Executed successfully against the original archive |
 | `scripts/local-ai-probe.ts` | Measure synthetic structured-plan behavior and latency on the installed model | Executed; 3 of 6 cases passed, so the model-only check failed |
 | `scripts/export-ai-examples.ts` | Write a new versioned dataset directory after validating the whole review manifest | Uses the tested learning exporter; never reads chats or business.db |
-| `scripts/local-ai-acceptance.ts` | Exercise the guarded application with the real local model and synthetic records | 9/9 checks passed; database unchanged and zero outbound attempts |
+| `scripts/local-ai-acceptance.ts` | Exercise the guarded application with the real local model and synthetic records | 10/10 checks passed; database unchanged and zero outbound attempts |
 | `scripts/start-local-ai.ts` | Run the owner console and assisted preparation against a copied shop database | Running at loopback port 8789; original assisted setting remains off |
 | `src/business/preparation.ts` | Stage each instruction, record approved decisions and finalize an immutable reviewed plan | Tested missing content, HDTNP review, stale fingerprints, duplicate decisions and final versions |
 
@@ -25,7 +25,7 @@ Implemented components:
 
 The machine has 16 GB RAM and a GTX 1650 with 4 GB VRAM. The local service reports Ollama 0.9.0. A six-case synthetic probe measured a cold first response of about 44 seconds and subsequent responses of about 0.8–2.5 seconds, around 24–25 generated tokens/second. These figures are one run, not a latency guarantee or an end-to-end application benchmark. The probe failed on Hinglish tomorrow, hold preview, and verified receipts. Keep those failures visible; do not use this raw model as an operational decision maker.
 
-The integrated TypeScript build and automated regression suite pass. The recovered branch's HTTP `test:local-agent` passed on this Windows PC with `bmf-owner:v1`. The expanded application acceptance passed 9/9, including natural hold preview after a deterministic routing fix, Hinglish dates, ambiguity, receipt boundaries, completion evidence and outage fallback. The unchanged database fingerprint/write count and zero outbound attempts were checked. Application tests and the earlier standalone model probe have different prompts and scopes; do not claim the raw model became perfectly accurate.
+The integrated TypeScript build and automated regression suite pass. The recovered branch's HTTP `test:local-agent` passed on this Windows PC with `bmf-owner:v1`. The expanded application acceptance passed 10/10, including natural hold preview and HDTNP definition after deterministic routing fixes, Hinglish dates, ambiguity, receipt boundaries, completion evidence and outage fallback. The unchanged database fingerprint/write count and zero outbound attempts were checked. Application tests and the earlier standalone model probe have different prompts and scopes; do not claim the raw model became perfectly accurate.
 
 No business bot, scheduler, WhatsApp sender, or production workflow was enabled. The local model server is separate from them. No new operating schedules should be inferred from old records.
 
@@ -83,7 +83,7 @@ ollama create bmf-owner:v1 -f config/local-ai.Modelfile
 npx ts-node scripts/local-ai-probe.ts
 ```
 
-The first command creates a configured model from installed weights; it is not a training job. The second sends fictional test questions only to the fixed loopback endpoint and saves `.local-ai/model-probe.json`. Exit 1 means at least one case failed. This is a protocol probe with its own small prompt, not the owner agent's acceptance test. Run `npm run ai:evaluate` for the guarded application's nine cases and `npm run test:local-agent` for the inherited dashboard smoke test. Both use fictional data; they do not certify a current delivery sheet.
+The first command creates a configured model from installed weights; it is not a training job. The second sends fictional test questions only to the fixed loopback endpoint and saves `.local-ai/model-probe.json`. Exit 1 means at least one case failed. This is a protocol probe with its own small prompt, not the owner agent's acceptance test. Run `npm run ai:evaluate` for the guarded application's ten cases and `npm run test:local-agent` for the inherited dashboard smoke test. Both use fictional data; they do not certify a current delivery sheet.
 
 Keep inference serial and model keep-alive finite on this laptop. Do not replace the original business `.env` wholesale: it contains the deliberate stop-send settings and may contain credentials. Local-only behavior must be enforced by the imported adapter, not inferred from a label. The current daemon was started with loopback binding and local-only environment intent; old Ollama versions may not support newer cloud-disable flags, so verified local weights and endpoint restrictions remain necessary.
 

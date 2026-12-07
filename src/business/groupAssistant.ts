@@ -18,7 +18,7 @@ import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
 import { LLMProvider } from '../llm/provider';
 import { LocalOllama, LocalOllamaError } from '../llm/localOllama';
-import { answerEvidenceQuestion, answerLocalQuestion, isStaffInstruction, OwnerAnswer } from './localAgent';
+import { answerBusinessTermQuestion, answerEvidenceQuestion, answerLocalQuestion, isStaffInstruction, OwnerAnswer } from './localAgent';
 import { getSourceFreshness } from './deliveryEvidence';
 import { answerQuestion, answerWithLocalToolDetails } from './qaAgent';
 import logger from '../utils/logger';
@@ -342,6 +342,8 @@ export class GroupAssistant {
       return previewGroupUpdate(db, preview[1], today);
     }
 
+    const term = answerBusinessTermQuestion({ db, today }, question);
+    if (term) return term;
     const evidence = answerEvidenceQuestion({ db, today }, question, history);
     if (evidence) return evidence;
 

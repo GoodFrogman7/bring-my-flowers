@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, BusinessDb } from '../src/business/db';
-import { answerLocalQuestion } from '../src/business/localAgent';
+import { answerBusinessTermQuestion, answerLocalQuestion } from '../src/business/localAgent';
 import { runLocalTool } from '../src/business/localToolResults';
 
 const today = '2026-07-14';
@@ -25,7 +25,7 @@ function scripted(raw: unknown) {
 }
 
 describe('owner local agent', () => {
-  it.each(['Hold Riya Example', 'Please hold Riya Example', 'Skip one week for Riya Example'])
+  it.each(['Hold Riya Example', 'Please hold Riya Example', 'Skip one week for Riya Example', 'HDTNP\nRiya Example'])
     ('routes explicit staff instructions to a read-only preview without inference: %s', async question => {
       const model = scripted(lookup('get_shop_policy', { topic: 'holds' }));
       db.pragma('query_only = ON');
@@ -45,6 +45,27 @@ describe('owner local agent', () => {
     expect(answer.draft).toBeUndefined();
     expect(model.plan).toHaveBeenCalledOnce();
   });
+
+  it.each(['What does HDTNP mean?', 'What does HDTNP stand for?', 'What is HDTNP?',
+    'Define HDTNP', 'Explain HDTNP', 'Meaning of HDTNP', 'HDTNP meaning?', 'hdtnp?',
+    'HDTNP ka matlab?', 'Please explain HDTNP'])
+    ('resolves confirmed terminology from the handbook before a wrong model selection: %s', async question => {
+      const model = scripted(lookup('get_shop_policy', { topic: 'flower_selection' }));
+      db.pragma('query_only = ON');
+      const before = db.prepare('SELECT total_changes() writes').get();
+      const result = await answerLocalQuestion(model, { db, today }, question);
+      expect(result.answer).toContain('hold did not pay');
+      expect(result.sources).toEqual(['Shop handbook · Holds']);
+      expect(result.draft).toBeUndefined();
+      expect(model.plan).not.toHaveBeenCalled();
+      expect(db.prepare('SELECT total_changes() writes').get()).toEqual(before);
+    });
+
+  it.each(['HDTNP\nRiya Example', 'Why is Riya Example HDTNP?',
+    'What does HDTNP mean? Hold Riya Example', 'What does HDTNP mean and how much does Riya owe?'])
+    ('does not replace a customer request or mixed question with just a term definition: %s', question => {
+      expect(answerBusinessTermQuestion({ db, today }, question)).toBeNull();
+    });
 
   it.each(['How many were actually delivered yesterday?', 'How many deliveries have we completed yesterday?', 'Did we deliver yesterday?', 'Kal kitni deliveries hui thi?'])
     ('uses deterministic completion evidence without model inference: %s', async question => {
