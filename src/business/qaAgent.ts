@@ -125,7 +125,11 @@ export function answerWithLocalToolDetails(
   const dates = q.match(datePattern) ?? [];
   const scopeHint = { answer: 'For the delivery sheet, give one date and optionally an exact zone. For pending balances, ask for the current amount or a customer name.' };
   if (dates.length > 1) return scopeHint;
-  const date = dates[0] === 'aaj' ? 'today' : dates[0] === 'kal' ? 'tomorrow' : dates[0];
+  const kalPast = /\b(?:was|were|did|tha|thi|th[ei]n)\b/.test(q);
+  // "Kal" can mean yesterday or tomorrow. Only the supported whole-question
+  // forms below may use it; absent a clear tense, ask instead of guessing.
+  if (dates[0] === 'kal' && !kalPast && !/\bhain?\b/.test(q)) return scopeHint;
+  const date = dates[0] === 'aaj' ? 'today' : dates[0] === 'kal' ? (kalPast ? 'yesterday' : 'tomorrow') : dates[0];
   let subject = q.replace(datePattern, '').replace(/\s+/g, ' ').trim().replace(/\s+(?:on|for)$/, '');
   const zoneMetric = /\b(?:delivery|deliveries|orders?|collections?|collect|payments?|balances?|debtors?|pending|owing|owes?|revenue|sales)\b/.test(subject);
   const zoneMatch = zoneMetric && subject.match(/\s+(?:in|from|for(?= (?:zone|sector|dlf|phase)\b)) (?:the )?(.+)$/);
@@ -160,7 +164,8 @@ export function answerWithLocalToolDetails(
   }
 
   const sheetQuestions = [
-    /^(?:(?:how many|which|what are|show(?: me)?|list|count) (?:the |our |all )?)?(?:deliveries|orders)(?: (?:are |are we )?(?:due|scheduled|planned|going out))?$/,
+    /^(?:(?:how many|which|what are|show(?: me)?|list|count) (?:the |our |all )?)?(?:deliveries|orders)(?: (?:are |were |are we )?(?:due|scheduled|planned|going out))?$/,
+    /^kitn[ei] (?:deliveries|orders) (?:hai|hain|tha|thi|th[ei]n)$/,
     /^(?:total |expected )?(?:order |delivery )?(?:amount|revenue|sales)$/,
     /^(?:how much (?:do|will|should) we (?:need to )?collect|who is on (?:the )?delivery sheet|kitne orders hai)$/
   ];

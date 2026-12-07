@@ -10,6 +10,61 @@ const config = { endpoint: 'http://127.0.0.1:11434', model: 'llama3.2:3b', timeo
 afterEach(() => vi.restoreAllMocks());
 
 describe('owner assistant configuration', () => {
+  it('preserves dated English and Hinglish sheet lookups during an outage without inventing unsupported filters', async () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec(`INSERT INTO customers(id,name) VALUES ('1','Mira Petal'),('2','Noor Fern'),('3','Ravi Bloom');
+        INSERT INTO subscriptions(id,customer_id) VALUES (1,'1'),(2,'2'),(3,'3');
+        INSERT INTO cycles(id,subscription_id) VALUES (1,1),(2,2),(3,3);
+        INSERT INTO deliveries(cycle_id,planned_date) VALUES
+          (1,'2026-12-07'),(1,'2026-12-08'),(2,'2026-12-08'),
+          (1,'2026-12-06'),(2,'2026-12-06'),(3,'2026-12-06');`);
+      const qa = createOwnerQa(config, { LLM_PROVIDER: 'ollama' });
+      vi.spyOn(qa.localModel!, 'plan').mockRejectedValue(new LocalOllamaError('unavailable', 'offline'));
+      const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', ...qa });
+      db.pragma('query_only = ON');
+      const before = db.prepare('SELECT total_changes()').pluck().get();
+      for (const [question, count, date] of [
+        ['How many deliveries are due today?', '1 delivery', '2026-12-07'],
+        ['Kal kitni deliveries hain?', '2 deliveries', '2026-12-08'],
+        ['Kal kitni deliveries thi?', '3 deliveries', '2026-12-06'],
+        ['How many deliveries were scheduled yesterday?', '3 deliveries', '2026-12-06']
+      ]) {
+        const answer = await assistant.answerDetailed(question, '2026-12-07');
+        expect(answer.mode).toBe('local-tools (Ollama fallback: unavailable)');
+        expect(answer.answer).toContain(`${count} on ${date}`);
+        expect(answer.sources).toContain(`Delivery sheet · ${date}`);
+      }
+      for (const question of ['Kal deliveries?', 'Kal kitni deliveries hain before 10?', 'How many deliveries on 2026-02-30?']) {
+        const answer = await assistant.answerDetailed(question, '2026-12-07');
+        expect(answer.mode).toContain('fallback: unavailable');
+        expect(answer.sources).toBeUndefined();
+        expect(answer.answer).not.toContain('Sheet revenue');
+      }
+      expect(db.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+    } finally { db.close(); }
+  });
+
+  it('refuses unverified cash receipt totals before calling either model provider', async () => {
+    const db = openDb(':memory:');
+    try {
+      const qa = createOwnerQa(config, { LLM_PROVIDER: 'ollama' });
+      const plan = vi.spyOn(qa.localModel!, 'plan').mockRejectedValue(new LocalOllamaError('unavailable', 'offline'));
+      const chat = vi.fn(async () => { throw new Error('Hosted inference must not be called'); });
+      const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', ...qa, provider: { name: 'cloud-test', chat } });
+      db.pragma('query_only = ON');
+      for (const question of ['How much cash did we actually collect yesterday?', 'How much did we collect yesterday?']) {
+        const answer = await assistant.answerDetailed(question, '2026-12-07');
+        expect(answer.mode).toBe('local-tools');
+        expect(answer.answer).toContain('verified payment receipts');
+        expect(answer.answer).not.toContain('₹');
+        expect(answer.sources).toBeUndefined();
+      }
+      expect(plan).not.toHaveBeenCalled();
+      expect(chat).not.toHaveBeenCalled();
+    } finally { db.close(); }
+  });
+
   it('answers the confirmed HDTNP definition without model inference or a change draft', async () => {
     const db = openDb(':memory:');
     try {

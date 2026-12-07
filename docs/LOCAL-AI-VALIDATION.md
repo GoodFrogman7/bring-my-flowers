@@ -15,7 +15,7 @@ This records the delivered local preview, not acceptance of a current operating 
 | Check | Result |
 |---|---|
 | `npm run build` | Passed on Windows, Node.js 24.16.0 |
-| `npm test -- --run` | 515 tests passed in 37 files |
+| `npm test -- --run` | 517 tests passed in 37 files |
 | Inherited `npm run test:local-agent` with `OLLAMA_MODEL=bmf-owner:v1` | Passed real-model dashboard lookups, follow-up, balance, preview, and no-write checks |
 | `npm run ai:evaluate` | 10/10 application cases passed with the actual local model available; deterministic guards and outage fallback also exercised |
 | Acceptance database invariants | Query-only connection, identical before/after fingerprint and write count |
@@ -34,13 +34,17 @@ After restarting the preview with this fix, the same HTTP chat request returned 
 
 Fresh WhatsApp evidence exposed a follow-up section-boundary defect: collection and conditional-handover sections after HDTNP were being classified under the preceding hold heading. Whole collection-only/cash-collection headings now create collection notes. Conditional-handover and unknown formatted headings stop the preceding section and remain mandatory review. Synthetic regressions verify the intended holds, physical source-line positions, unchanged payments, repeated-ingestion behavior, and blocked finalization while conditions remain unresolved. A read-only check of the real source message reduced its HDTNP classification from 20 entries to the intended two names. The full 515-test suite and TypeScript build passed after this fix.
 
+A later live application run passed 6/10 while Ollama rejected loading the model: the log reported a 2.3 GiB requirement and about 1 GiB available. The failed model-backed questions returned clarification or an unresolved-question response rather than fabricated figures. That report is preserved privately as `.local-ai/application-evaluation-2026-12-07-low-memory.json`. Offline handling now supports the tested dated English/Hinglish sheet questions and refuses unverifiable cash-receipt totals before inference. Ambiguous dates, invalid dates, and unsupported filters still request clarification. The expanded 517-test suite and build passed; the real-model acceptance gate remains mandatory and was not weakened to accept offline fallback as model success.
+
+After available memory recovered, the final live rerun passed 10/10 with unchanged synthetic database state and zero outbound attempts. The initial real-model response took 64 seconds, including a 48-second runner startup with only one repeating layer offloaded to the GPU; subsequent model-backed cases took 2.7–3.1 seconds. No unrelated user applications were stopped to obtain this result. Local model availability and cold-start latency remain resource-dependent.
+
 The earlier standalone model protocol probe passed 3/6 under its different prompt/schema. It remains a recorded failure. The application's guards and deterministic business queries are part of the system being validated; these results do not mean the underlying model is perfectly accurate. Synthetic checks do not measure agreement with Pooja's current sheet.
 
 ## Runtime and data limits
 
 Local Ollama reports version 0.9.0. `bmf-owner:v1` is a configured alias of installed Llama 3.2 3B Q4_K_M weights, not a model trained on shop records. Its inspected model digest was `9f7bb311b4a8a7a34a8414bbbd0493071e5d4f8d494aa633e683ce59733ffdda`. The machine has 16 GB RAM and a GTX 1650 with 4 GB VRAM.
 
-The raw probe measured about 44 seconds for its cold first request and 0.8–2.5 seconds warm. The latest ten-case application acceptance observed model-backed cases around 1.2–2.3 seconds and deterministic guards in milliseconds; a preceding rerun took 16 seconds for its cold first request. These are small single-run observations, not a performance service level.
+The raw probe measured about 44 seconds for its cold first request and 0.8–2.5 seconds warm. Earlier application runs observed model-backed cases around 1.2–2.3 seconds, with a 16-second cold first request in one rerun. The final resource-constrained run observed 64 seconds cold and 2.7–3.1 seconds for subsequent model-backed cases; deterministic guards remained in milliseconds. These are small single-run observations, not a performance service level.
 
 The copied business source contains 2,061 stored messages, latest `2026-10-29T17:19:53Z`, and 4,553 imported feedback/log rows through `2026-08-11`. There are 1,914 unresolved legacy review entries. Imported feedback rows are not automatically verified delivery completions. Current-source collection and backlog reconciliation remain necessary. A finalization guard prevents ignoring legacy unresolved instructions.
 

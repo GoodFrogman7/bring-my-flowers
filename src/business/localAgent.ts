@@ -186,7 +186,10 @@ function contextualQuestion(question: string, history: readonly string[], today:
 export function answerEvidenceQuestion(context: QaToolContext, question: string, history: readonly string[] = []): OwnerAnswer | null {
   const current = contextualQuestion(question, history.slice(-MAX_HISTORY_QUESTIONS), context.today);
   if (/^\s*(?:preview\s*:|mark\b|set\b|record\b|update\b|change\b|confirm\b|complete\b|deliver\b|send\b|hold\b|resume\b|skip\b)/i.test(current)) return null;
-  if (unsupportedMetric.test(current) || (receipt.test(current) && /\b(?:money|cash|amount|payments?|receipts?)\b/i.test(current))) return null;
+  if (unsupportedMetric.test(current)) return null;
+  if (receipt.test(current) && (/\b(?:money|cash|amount|payments?|receipts?)\b/i.test(current) || /\bhow much (?:did|have) we\b/i.test(current))) {
+    return { mode: 'local-tools', answer: 'That amount needs verified payment receipts. I cannot determine actual money received or collected from outstanding balances or amounts due on delivery sheets.' };
+  }
   const freshness = /\b(?:source freshness|data freshness|last sync(?:ed)?|latest (?:stored )?chat|stale (?:data|records)|how (?:current|fresh|old) (?:is|are) (?:the |our )?(?:data|records))\b/i.test(current);
   const completion = /\b(?:delivered|completed (?:deliveries|delivery|orders?)|actual (?:deliveries|delivery|delivery records)|actually\b.{0,25}\b(?:deliver\w*|sent|received)|delivery (?:outcomes?|completion|proof)|proof of delivery|(?:did|have|has|was|were)\b.{0,30}\bdeliver(?:ed)?|deliver(?:y|ies)\b.{0,40}\b(?:done|completed|gone out|hui|hua|ho gayi)|received (?:flowers|delivery))\b/i.test(current);
   const finalSheet = /\b(?:(?:pooja|puja)\b.{0,60}\b(?:sheet|final)|final (?:delivery )?sheet|(?:sheet|sheets)\b.{0,60}\b(?:pooja|puja|final)|delivery discrepanc\w*|reconcil\w*)\b/i.test(current);
