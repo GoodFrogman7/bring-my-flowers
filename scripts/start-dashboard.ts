@@ -7,8 +7,7 @@ import { MessageSender } from '../src/bot/messageSender';
 import { openDb } from '../src/business/db';
 import { GroupAssistant } from '../src/business/groupAssistant';
 import { startDashboard } from '../src/dashboard/dashboard';
-import { OllamaClient } from '../src/llm/ollama';
-import { createCloudProvider } from '../src/llm/provider';
+import { createOwnerQa } from '../src/business/ownerQa';
 import { loadConfig } from '../src/utils/config';
 
 class StubSender implements MessageSender {
@@ -21,25 +20,22 @@ const port = parseInt(process.env.DASHBOARD_PORT || '8787', 10);
 const dbPath = process.env.BUSINESS_DB || './data/business.db';
 const config = loadConfig();
 const db = openDb(dbPath);
-const ollama = new OllamaClient(config.ollama.endpoint, config.ollama.model, config.ollama.timeout);
-const cloudProvider = createCloudProvider();
+const { description: qaMode, ...ownerQa } = createOwnerQa(config.ollama);
 const assistant = new GroupAssistant({
   db,
   sender: new StubSender(),
   groupJid: 'dashboard-local',
-  ollama,
-  provider: cloudProvider ?? undefined,
+  ...ownerQa,
   delSheetDir: './data'
 });
 
 const server = startDashboard({
   db,
   answer: (question, today) => assistant.answer(question, today),
+  answerDetailed: (question, today, history) => assistant.answerDetailed(question, today, history),
   port,
   delSheetDir: './data',
-  qaMode: cloudProvider
-    ? `Cloud AI (${cloudProvider.name}) with read-only tools`
-    : 'Local read-only tools + Ollama fallback'
+  qaMode
 });
 
 console.log(`Dashboard: http://localhost:${port}`);

@@ -21,6 +21,8 @@
     "watch": "tsc -w",
     "test": "vitest run",
     "test:watch": "vitest",
+    "demo:agent": "ts-node scripts/local-agent-demo.ts",
+    "test:local-agent": "ts-node scripts/local-agent-demo.ts --smoke",
     "sandbox": "ts-node scripts/business-sandbox.ts",
     "test:sandbox": "ts-node scripts/business-sandbox.ts --smoke",
     "install:console": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-business-console.ps1",
@@ -77,6 +79,6 @@
     "vitest": "^4.1.9"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": "20.x || >=22.0.0"
   }
 }

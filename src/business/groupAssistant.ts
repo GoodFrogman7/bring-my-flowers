@@ -8,7 +8,8 @@ import {
   formatGroupSummary,
   extractPhone,
   matchVerbFirst,
-  findCustomersByName
+  findCustomersByName,
+  previewGroupUpdate
 } from './groupUpdates';
 import { DelSheetRow, dueRows, writeDelSheetDetailed } from './delSheet';
 import { GROUP_POSTING_PAUSED } from '../bot/groupSilence';
@@ -16,7 +17,9 @@ import { buildProcurement, loadFlowers } from './assignment';
 import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
 import { LLMProvider } from '../llm/provider';
-import { answerQuestion, answerWithLocalTools } from './qaAgent';
+import { LocalOllama, LocalOllamaError } from '../llm/localOllama';
+import { answerLocalQuestion, OwnerAnswer } from './localAgent';
+import { answerQuestion, answerWithLocalToolDetails } from './qaAgent';
 import logger from '../utils/logger';
 
 /**
@@ -140,7 +143,7 @@ function zoneCounts(rows: DelSheetRow[]): string {
   return [...counts].map(([zone, count]) => `${zone}: ${count}`).join(', ');
 }
 
-/** Everything the LLM is allowed to answer from, as plain text. */
+/** Legacy plain-text report. Owner chat uses individually scoped lookups. */
 export function buildBusinessSnapshot(db: BusinessDb, question: string, today: string): string {
   const tomorrow = addDays(today, 1);
   const deliveriesToday = dueRows(db, today);
@@ -196,14 +199,7 @@ export function buildBusinessSnapshot(db: BusinessDb, question: string, today: s
   return sections.join('\n\n');
 }
 
-const ANSWER_PROMPT = `You are the ops assistant for Bring My Flowers, a flower-subscription
-business in Gurgaon. Staff ask questions in the ops WhatsApp group. Answer
-ONLY from the DATA section — never invent numbers, names, or dates. Be brief
-(under 100 words), WhatsApp-style plain text, ₹ for money. If the data cannot
-answer the question, say so and suggest "send sheet" for the full delivery
-sheet or checking with the owner. Do not repeat the whole data dump back.`;
-
-/** Deterministic answers for the common asks when Ollama is unavailable. */
+/** Legacy text formatter retained for callers of the original group assistant. */
 export function fallbackAnswer(db: BusinessDb, question: string, today: string): string {
   const q = question.toLowerCase();
   const tomorrow = addDays(today, 1);
@@ -241,6 +237,7 @@ export interface GroupAssistantOptions {
   sender: MessageSender;
   groupJid: string;
   ollama?: OllamaClient;
+  localModel?: LocalOllama;
   /** Cloud LLM. When set, questions are refined and answered with read-only tools. */
   provider?: LLMProvider;
   delSheetDir?: string;
@@ -304,38 +301,38 @@ export class GroupAssistant {
     return (await this.answerDetailed(question, today)).answer;
   }
 
-  /**
-   * Degradation order: cloud Q&A, then deterministic local tools, then Ollama
-   * over the data snapshot, then the canned fallback. A failing layer hands
-   * over to the next one.
-   */
-  async answerDetailed(question: string, today: string): Promise<{ answer: string; mode: string }> {
-    const { db, ollama, provider } = this.options;
+  async answerDetailed(question: string, today: string, history: readonly string[] = []): Promise<OwnerAnswer> {
+    const { db, localModel, provider } = this.options;
+    const preview = /^\s*preview\s*:[ \t]?([\s\S]*)$/i.exec(question);
+    if (preview) {
+      if (!preview[1].trim()) return { mode: 'preview', answer: 'Paste the original staff update after “Preview:”.' };
+      return previewGroupUpdate(db, preview[1], today);
+    }
 
-    if (provider) {
+    let mode = 'local-tools';
+    if (localModel) {
+      try {
+        return await answerLocalQuestion(localModel, { db, today }, question, history);
+      } catch (error) {
+        // The inference service can be installed or restarted while the dashboard is running.
+        if (!(error instanceof LocalOllamaError)) throw error;
+        logger.warn({ reason: error.kind }, 'Local agent could not complete this lookup');
+        mode = `local-tools (Ollama fallback: ${error.kind})`;
+      }
+    } else if (provider) {
       try {
         return { answer: await answerQuestion({ provider, db, today }, question), mode: `cloud (${provider.name})` };
       } catch (error) {
-        logger.warn({ error, provider: provider.name, question }, 'Cloud Q&A failed — falling back to local answering');
+        logger.warn({ provider: provider.name }, 'Cloud Q&A failed — falling back to local answering');
       }
     }
 
-    const local = answerWithLocalTools({ db, today }, question);
-    if (local) return { answer: local, mode: 'local-tools' };
-
-    const snapshot = buildBusinessSnapshot(db, question, today);
-    if (ollama) {
-      try {
-        const reply = await ollama.generate(
-          `DATA:\n${snapshot}\n\nSTAFF QUESTION: "${question}"\n\nAnswer:`,
-          ANSWER_PROMPT
-        );
-        if (reply) return { answer: reply, mode: 'ollama' };
-      } catch (error) {
-        logger.warn({ error, question }, 'Group Q&A LLM failed — using fallback');
-      }
-    }
-    return { answer: fallbackAnswer(db, question, today), mode: 'fallback' };
+    const local = answerWithLocalToolDetails({ db, today }, question);
+    return {
+      answer: local?.answer ?? 'I couldn’t resolve that question with the available lookups. Try asking who owes the most or how many deliveries are due tomorrow.',
+      mode,
+      ...(local?.source ? { sources: [local.source] } : {})
+    };
   }
 
   /**

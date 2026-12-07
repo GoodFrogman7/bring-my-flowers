@@ -30,17 +30,17 @@ function Write-ConsoleStatus([hashtable]$Data) {
 }
 
 Write-Step "Checking prerequisites"
-Require-Command 'node' "Install Node.js 18+ from https://nodejs.org/ then re-run Setup.bat."
+Require-Command 'node' "Install Node.js 22 or 24 LTS from https://nodejs.org/ then re-run Setup.bat."
 Require-Command 'npm.cmd' "npm should ship with Node.js - reinstall Node if missing."
 
 $nodeMajor = [int](node -v).TrimStart('v').Split('.')[0]
-if ($nodeMajor -lt 18) {
-  Write-Host "Node.js 18+ required (found $(node -v))." -ForegroundColor Red
+if ($nodeMajor -lt 20 -or $nodeMajor -eq 21) {
+  Write-Host "Install Node.js 22 or 24 LTS for the SQLite driver (found $(node -v))." -ForegroundColor Red
   exit 1
 }
 Write-Host "Node $(node -v) OK"
 
-Write-Host "Ollama is optional in business mode; setup will not install or start it."
+Write-Host "For the local owner assistant, open Ollama and run: ollama pull llama3.2:3b"
 
 Write-Step "Preparing environment"
 New-Item -ItemType Directory -Force -Path 'logs', 'data', 'backups\whatsapp-session', 'sessions' | Out-Null

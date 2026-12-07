@@ -4,7 +4,7 @@ Bring My Flowers on a Windows PC: an always-on local owner console for the
 flower operation. The recommended mode does not depend on WhatsApp.
 **Personal WhatsApp sheet DMs are OFF by default.** Sheets live on the dashboard;
 the legacy WhatsApp group is optional.
-The business workflow does not require Ollama or any cloud AI key; those are optional fallbacks for unusual questions.
+The owner assistant uses Ollama on the shop PC for natural-language lookups. Database shortcuts remain available while Ollama is offline.
 
 ## What you (the deliverer) do
 
@@ -15,15 +15,14 @@ npm run make:release
 
 Copy `release\BringMyFlowers-Console-YYYYMMDD.zip` to USB / Drive.
 
-Optional: fill Anthropic / Claude keys on the owner's machine later in `.env`.
+For local AI, install Ollama on the shop PC, download the model once with `ollama pull llama3.2:3b`, and start the Ollama app. The default business template sets `LLM_PROVIDER=ollama`. For an existing installation, set that value in its current `.env` and restart the console. The assistant reads the same business database as Overview. [Ollama downloads](https://ollama.com/download)
 
 ## What the owner does (once)
 
-1. Install **Node.js 18+ LTS** from https://nodejs.org/
+1. Install **Node.js 22 or 24 LTS** from https://nodejs.org/
 2. Unzip the folder anywhere (Desktop is fine — path no longer must be `C:\bring_my_flowers`)
 3. Double-click **`Setup.bat`**
-4. Leave `BUSINESS_TRANSPORT=dashboard` in `.env` (the default). No group ID,
-   QR scan, Ollama, or cloud account is needed.
+4. Leave `BUSINESS_TRANSPORT=dashboard` in `.env` for the local console. Keep the shop’s existing `BUSINESS_DB` setting when upgrading.
 5. Double-click **Bring My Flowers** on the Desktop
 
 Daily use: Desktop shortcut only. No terminal required.
@@ -36,17 +35,26 @@ Daily use: Desktop shortcut only. No terminal required.
 | Who owes money | Money → Pending payments |
 | Unclear updates | Review tab (shows why + what to do) |
 | Staff update | Overview → paste exact message → **Apply this update** |
-| Ask a question | Ask the bot (Anthropic if configured) |
+| Ask about a customer, a day’s deliveries, the shopping list, or shop policy | Ask the bot → read the answer and its source |
+| Try a staff instruction | In Ask the bot, type `Preview: ` followed by the exact instruction. Review the proposed effect and open the draft on Overview to apply it. |
 | WhatsApp status | Optional; it does not block dashboard mode |
 
 The owner does not need to open a terminal after setup. The simple daily loop is:
 
-1. Paste any staff update into Overview and click **Apply this update**.
+1. Paste a staff update into Overview and click **Apply this update**. This run processes saved updates, renews eligible subscriptions and prepares the next sheet.
 2. Check **Review** only if the app says something was unclear.
 3. Click **Download tomorrow's sheet**.
 
 The nightly job is a backup: it renews eligible subscriptions, flags dormant
 ones, and prepares the next sheet even if WhatsApp is off or broken.
+
+### Local assistant
+
+“Who owes us the most?” reads the current ledger. “How many deliveries are due today?” followed by “And tomorrow?” runs two date-specific lookups. The model chooses the lookup and the app calculates its answer. The last two questions are available for follow-ups in the same browser tab. Reload the page to clear the chat.
+
+To change a shop policy, edit the relevant section in `config/shop-handbook.md`, keep its heading, and ask the question again. Customer balances and delivery dates come directly from the database.
+
+The answer’s mode shows whether Ollama or database shortcuts handled the question. If the console falls back to shortcuts, open Ollama and check `ollama list` for the model named in `OLLAMA_MODEL`. The next question retries the model. To test on fictional records, run `npm run test:local-agent` in the project folder.
 
 ### Optional WhatsApp mode
 
@@ -89,5 +97,5 @@ Logs: `logs\launcher.log`, `logs\app.log`
 |------|---------|
 | `Setup.bat` | One-time install |
 | `Launch-BMF.bat` / Desktop shortcut | Daily app |
-| `.env` | Transport choice + optional Anthropic key |
+| `.env` | Transport, database and owner assistant settings |
 | `docs/OWNER-CONSOLE.md` | This guide |

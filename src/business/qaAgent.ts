@@ -2,6 +2,7 @@ import { BusinessDb } from './db';
 import { ChatMessage, ChatResult, LLMProvider } from '../llm/provider';
 import { executeQaTool, qaToolDefinitions, QaToolContext } from './qaTools';
 import logger from '../utils/logger';
+import { runLocalTool, validateLocalToolCall } from './localToolResults';
 
 /**
  * Owner Q&A over the business datastore: a cloud LLM with read-only tools.
@@ -13,8 +14,7 @@ import logger from '../utils/logger';
  *   2. ANSWER: a tool-calling loop where the model runs read-only queries and
  *      composes a reply.
  *
- * Failures throw. GroupAssistant falls back to the local Ollama snapshot and
- * then to the deterministic answers.
+ * Failures throw. GroupAssistant can still answer common questions with local tools.
  */
 
 const MAX_TOOL_ROUNDS = 6;
@@ -93,87 +93,105 @@ function textOrThrow(result: ChatResult, emptyMessage: string): string {
   return text;
 }
 
-const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+function namedCustomerQuery(subject: string): Record<string, unknown> | null {
+  const owed = subject.match(/^(?:how much (?:does )?|does )(.+?) owes?(?: us)?$/);
+  if (owed) return { name: owed[1], field: 'balance' };
 
-/**
- * Deterministic answers using the same read-only tools as the cloud agent.
- * No API key required; covers the questions owners ask most often. Returns
- * null when no pattern matches.
- */
-export function answerWithLocalTools(context: QaToolContext, question: string): string | null {
-  const q = question.toLowerCase().trim();
+  const fields: Record<string, string> = {
+    'next delivery': 'next_delivery', balance: 'balance', 'outstanding balance': 'balance', debt: 'balance',
+    address: 'address', restrictions: 'restrictions', 'flower restrictions': 'restrictions',
+    subscription: 'subscription', 'subscription status': 'subscription'
+  };
+  const possessive = subject.match(/^(?:(?:what|when|where) (?:is|are) |(?:what|when|where)'s )?(.+?)'s (.+)$/);
+  if (possessive && Object.prototype.hasOwnProperty.call(fields, possessive[2])) {
+    return { name: possessive[1], field: fields[possessive[2]] };
+  }
+  const schedule = subject.match(/^when (?:is|will) (.+?) (?:getting|get|receive) (?:his |her |their |the )?(?:next )?delivery$/) ??
+    subject.match(/^(?:when is (?:the )?)?next delivery for (.+)$/);
+  if (schedule) return { name: schedule[1], field: 'next_delivery' };
+  const profile = subject.match(/^(?:(?:find|look up|lookup) (?:customer )?|(?:show |tell me about )?(?:customer|subscriber) )(.+)$/) ??
+    subject.match(/^(#(?:[\w-]+))$/);
+  return profile ? { name: profile[1] } : null;
+}
 
-  if (/\b(most|highest|top|biggest|maximum|max)\b/.test(q) &&
-      /\b(owe|owes|owing|debt|pending|collect|due)\b/.test(q)) {
-    const data = JSON.parse(executeQaTool(context, 'get_pending_collections', { limit: 1 }));
-    const top = data.topDebtors?.[0] as { name: string; owed: number } | undefined;
-    if (!top) return 'No pending collections right now.';
-    return `${top.name} owes the most — ${rupees(top.owed)} (${rupees(data.totalPending)} pending in total).`;
+/** Offline phrases cover single-day sheets and current ledger lookups. Match the whole
+ * question so an unrecognised filter cannot silently turn into a shop-wide total. */
+export function answerWithLocalToolDetails(
+  context: QaToolContext, question: string
+): { answer: string; source?: string } | null {
+  const q = question.trim().toLowerCase().replace(/^(?:@?bot|flower bot|bmf)\b[\s,:-]*/, '')
+    .replace(/[?!.]+$/, '').replace(/’/g, "'").replace(/\b(today|tomorrow|yesterday)'s\b/g, '$1').trim();
+  const datePattern = /\b(?:today|tomorrow|yesterday|aaj|kal|\d{4}-\d{2}-\d{2})\b/g;
+  const dates = q.match(datePattern) ?? [];
+  const scopeHint = { answer: 'For the delivery sheet, give one date and optionally an exact zone. For pending balances, ask for the current amount or a customer name.' };
+  if (dates.length > 1) return scopeHint;
+  const date = dates[0] === 'aaj' ? 'today' : dates[0] === 'kal' ? 'tomorrow' : dates[0];
+  let subject = q.replace(datePattern, '').replace(/\s+/g, ' ').trim().replace(/\s+(?:on|for)$/, '');
+  const zoneMetric = /\b(?:delivery|deliveries|orders?|collections?|collect|payments?|balances?|debtors?|pending|owing|owes?|revenue|sales)\b/.test(subject);
+  const zoneMatch = zoneMetric && subject.match(/\s+(?:in|from|for(?= (?:zone|sector|dlf|phase)\b)) (?:the )?(.+)$/);
+  const zone = zoneMatch ? zoneMatch[1].trim() : undefined;
+  if (zone && /\b(?:yesterday|past|since|until|between|week|month|year|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(zone)) return scopeHint;
+  if (zoneMatch) subject = subject.slice(0, zoneMatch.index);
+  subject = subject.replace(/\s+(?:on|for)$/, '').trim();
+
+  const lookup = (name: string, input: Record<string, unknown> = {}) => {
+    try {
+      validateLocalToolCall(name, input);
+    } catch (error) {
+      return { answer: (error as Error).message + '.' };
+    }
+    return runLocalTool(context, name, input);
+  };
+  const dateArgs = date ? { date } : {};
+  const zoneArgs = zone ? { zone } : {};
+
+  const customer = namedCustomerQuery(subject);
+  if (customer && !zone && (!date || date === 'today')) return lookup('find_customer', customer);
+
+  const listSubject = subject
+    .replace(/^(?:show (?:me )?(?:the )?|list (?:the )?|any |what (?:are|is) (?:the )?|which )/, '')
+    .replace(/\s+summary$/, '');
+  const rank = listSubject.match(/^top (\d+) debtors?$/);
+  const highest = /^(?:who owes (?:us |me )?(?:the )?most(?: money)?|who(?: is|'s) (?:our |the )?(?:largest|biggest|top) debtor)$/.test(subject);
+  const collection = /^(?:who owes(?: us| me)?|debtors?|(?:pending|outstanding) (?:payments?|collections?|balances?)|(?:how much is |total )(?:pending|outstanding))$/.test(listSubject);
+  if ((collection || highest || rank) && (!date || date === 'today')) {
+    const limit = rank ? Number(rank[1]) : highest ? 1 : 5;
+    return lookup('get_pending_collections', { ...zoneArgs, limit });
   }
 
-  // "owe" also matches "owes", so no separate pattern is needed for it.
-  const owePatterns = [
-    /how much does (.+?) owe/,
-    /how much (.+?) owe/,
-    /does (.+?) owe/,
-    /(.+?)(?:'s)? (?:balance|outstanding|pending|debt)\b/
+  const sheetQuestions = [
+    /^(?:(?:how many|which|what are|show(?: me)?|list|count) (?:the |our |all )?)?(?:deliveries|orders)(?: (?:are |are we )?(?:due|scheduled|planned|going out))?$/,
+    /^(?:total |expected )?(?:order |delivery )?(?:amount|revenue|sales)$/,
+    /^(?:how much (?:do|will|should) we (?:need to )?collect|who is on (?:the )?delivery sheet|kitne orders hai)$/
   ];
-  for (const pattern of owePatterns) {
-    const match = q.match(pattern);
-    if (!match) continue;
-    const name = match[1].replace(/\b(us|we|the customer|customer)\b/g, '').trim();
-    if (name.length < 3) continue;
-    const customers = JSON.parse(executeQaTool(context, 'find_customer', { name })) as Array<{
-      name: string; amountOwed: number; nextDelivery: string | null;
-    }>;
-    if (customers.length === 1) {
-      const customer = customers[0];
-      const next = customer.nextDelivery ? ` Next delivery: ${customer.nextDelivery}.` : '';
-      return customer.amountOwed > 0
-        ? `${customer.name} owes ${rupees(customer.amountOwed)}.${next}`
-        : `${customer.name} has nothing pending to collect.${next}`;
+  if (sheetQuestions.some(pattern => pattern.test(subject))) {
+    return lookup('get_deliveries', { ...dateArgs, ...zoneArgs });
+  }
+  if (!zone && /^(?:what (?:flowers |bunches )?(?:do|should) (?:i|we) (?:need to )?buy|what (?:flowers )?to buy|(?:show (?:me )?(?:the )?)?(?:procurement|buying list|shopping list|to buy))$/.test(subject)) {
+    return lookup('get_procurement', dateArgs);
+  }
+  if (!zone && (!date || date === 'today')) {
+    const pack = subject.match(/^(?:what(?:'s| is) in (?:the )?|what flowers are in (?:the )?)(.+?) (?:pack|package)$/) ??
+      subject.match(/^(?:pack recipe for|show (?:the )?recipe for) (.+)$/);
+    if (pack) return lookup('get_pack_recipe', { name: pack[1] });
+    const policy = subject.match(/^(?:what(?:'s| is| are) (?:the |our )?)?(replacement|hold|flower selection|payment reminder|subscription) (?:policy|rules?)$/);
+    if (policy) {
+      const topics: Record<string, string> = { replacement: 'replacement', hold: 'holds', 'flower selection': 'flower_selection',
+        'payment reminder': 'payment_reminders', subscription: 'subscriptions' };
+      return lookup('get_shop_policy', { topic: topics[policy[1]] });
     }
-    if (customers.length > 1) {
-      return `${customers.length} customers match "${name}" — please be more specific.`;
-    }
-    return `No customer found matching "${name}".`;
+    if (/^(?:(?:which|any|show|list|how many) )?(?:subscriptions (?:are |need )?)?renewals?(?: (?:are )?(?:due|waiting))?$/.test(subject) ||
+        subject === 'which subscriptions are due for renewal') return lookup('get_renewals_due');
+    if (/^(?:(?:show|list|open) (?:the )?)?(?:review(?: queue)?|what needs (?:review|attention)|what needs manual review)$/.test(subject)) return lookup('get_review_queue');
+    if (/^(?:(?:show|give)(?: me)? (?:a |the )?)?(?:business |daily |shop )?(?:summary|overview|status)$/.test(subject)) return lookup('get_business_overview');
   }
-
-  if (/\b(total|amount|revenue|money|collect|sales)\b/.test(q) &&
-      /\b(today|tomorrow|order|delivery|deliveries)\b/.test(q)) {
-    const date = /\btomorrow\b/.test(q) ? 'tomorrow' : 'today';
-    const data = JSON.parse(executeQaTool(context, 'get_deliveries', { date }));
-    return `${data.count} deliveries on ${data.date}: revenue ${rupees(data.totalRevenue)}, to collect ${rupees(data.totalToCollect)}.`;
+  if ((zone || dates.length || /\b(?:week|month|year|zone|sector|between|since|until|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(q)) &&
+      /\b(?:delivery|deliveries|orders|balances?|payments?|revenue|sales|collections?|renewals?)\b/.test(q)) {
+    return scopeHint;
   }
-
-  if (/\bwho owes\b|\bdebtors?\b|\bpending collection/.test(q)) {
-    const data = JSON.parse(executeQaTool(context, 'get_pending_collections', { limit: 5 }));
-    if (!data.topDebtors?.length) return 'No pending collections.';
-    const lines = (data.topDebtors as Array<{ name: string; owed: number }>)
-      .map((row, index) => `${index + 1}. ${row.name} — ${rupees(row.owed)}`);
-    return `${rupees(data.totalPending)} pending in total:\n${lines.join('\n')}`;
-  }
-
-  if (/\b(review|manual|unclear|escalat|needs attention)\b/.test(q)) {
-    const data = JSON.parse(executeQaTool(context, 'get_review_queue', {}));
-    const count = data.unresolvedReviewItems?.length ?? 0;
-    if (count === 0) return 'Review queue is clear — nothing waiting for manual handling.';
-    const preview = (data.unresolvedReviewItems as Array<{ message_text: string }>)
-      .slice(0, 3)
-      .map((item, index) => `${index + 1}. ${item.message_text.slice(0, 80)}…`);
-    return `${count} item(s) need review (${data.unprocessedStagedMessages} staged, unprocessed):\n${preview.join('\n')}`;
-  }
-
-  if (/\b(summary|overview|status)\b/.test(q) && q.length < 80) {
-    const data = JSON.parse(executeQaTool(context, 'get_business_overview', {}));
-    return [
-      `Today: ${data.today.count} deliveries (${rupees(data.today.revenue)} revenue).`,
-      `Tomorrow: ${data.tomorrow.count} deliveries.`,
-      `Pending collections: ${rupees(data.pendingCollectionsTotal)}.`,
-      `Renewals due: ${data.renewalsDue}.`,
-      `Staged group updates: ${data.stagedGroupUpdates}.`
-    ].join('\n');
-  }
-
   return null;
+}
+
+export function answerWithLocalTools(context: QaToolContext, question: string): string | null {
+  return answerWithLocalToolDetails(context, question)?.answer ?? null;
 }

@@ -66,7 +66,7 @@ export function findCustomerByPhone(db: BusinessDb, rawPhone: string): CustomerR
   return candidates.find(candidate => liveSubscription.get(candidate.id)) ?? candidates[0];
 }
 
-function currentSubscription(db: BusinessDb, customerId: string): SubscriptionRow | undefined {
+export function currentSubscription(db: BusinessDb, customerId: string): SubscriptionRow | undefined {
   return db.prepare(`
     SELECT id, day, day2, frequency, status, package_name, pack_amount
     FROM subscriptions WHERE customer_id = ? AND status IN ('ACTIVE','HOLD')
@@ -75,7 +75,7 @@ function currentSubscription(db: BusinessDb, customerId: string): SubscriptionRo
 }
 
 /** Remaining planned deliveries of the subscription's latest cycle, in date order. */
-function upcomingDeliveries(db: BusinessDb, subscriptionId: number, fromDate: string): DeliveryRow[] {
+export function upcomingDeliveries(db: BusinessDb, subscriptionId: number, fromDate: string): DeliveryRow[] {
   return db.prepare(`
     SELECT d.id, d.seq, d.planned_date, d.changed_date, d.cycle_id,
            cy.deliveries_planned, cy.payment_status, cy.collect
@@ -88,7 +88,7 @@ function upcomingDeliveries(db: BusinessDb, subscriptionId: number, fromDate: st
   `).all(subscriptionId, fromDate) as DeliveryRow[];
 }
 
-function effectiveDate(delivery: DeliveryRow): string {
+export function effectiveDate(delivery: DeliveryRow): string {
   return delivery.changed_date || delivery.planned_date;
 }
 

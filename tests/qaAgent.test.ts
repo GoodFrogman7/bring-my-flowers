@@ -141,7 +141,7 @@ describe('answerWithLocalTools', () => {
     db.prepare(`INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (3, 1, ?, 'PLANNED')`).run(TODAY);
 
     const answer = answerWithLocalTools({ db, today: TODAY }, 'total order amount today');
-    expect(answer).toMatch(/1 deliveries/);
+    expect(answer).toMatch(/1 delivery on/);
     expect(answer).toMatch(/1,950/);
   });
 });

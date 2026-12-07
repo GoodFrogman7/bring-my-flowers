@@ -31,9 +31,9 @@ async function verifySetup() {
   const nodeVersion = process.version;
   const majorVersion = parseInt(nodeVersion.slice(1).split('.')[0]);
   check(
-    majorVersion >= 18,
+    majorVersion >= 20 && majorVersion !== 21,
     `✓ Node.js ${nodeVersion} (OK)`,
-    `✗ Node.js ${nodeVersion} (Need 18+)`
+    `✗ Node.js ${nodeVersion} (install Node.js 22 or 24 LTS for the SQLite driver)`
   );
 
   const dirs = ['config', 'src', 'dist', 'scripts'];
@@ -141,7 +141,7 @@ async function verifySetup() {
       check(false, '', '✗ Cannot connect to Ollama (is it running?)');
     }
   } else {
-    check(true, 'Ollama not required for business mode', '');
+    check(true, 'Incoming updates use local rules. Run npm run test:local-agent to check owner chat with Ollama.', '');
   }
 
   console.log('='.repeat(50) + '\n');

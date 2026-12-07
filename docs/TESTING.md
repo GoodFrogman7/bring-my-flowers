@@ -24,6 +24,10 @@ The suite lives in `tests/` and mocks the LLM (`OllamaClient`), storage, and mes
 
 ## Live Ollama smoke test
 
+For owner chat, start Ollama, download `llama3.2:3b` and run `npm run test:local-agent`. The test opens the actual dashboard on an ephemeral loopback port with fictional records. It checks the dated delivery counts, a follow-up, an individual balance and a read-only hold preview. It requires source labels and model-backed answers. An offline service or a missing model makes this command exit with an error even when the database shortcuts can answer.
+
+Use `npm run demo:agent` for the interactive version. In **Ask the bot**, try “What is our replacement policy?” and “Preview: Hold Mira Petal”. The latter lets you take the original text to Overview for review.
+
 ```bash
 npm run test:ollama
 ```

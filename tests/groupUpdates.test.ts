@@ -8,6 +8,7 @@ import {
   formatGroupSummary,
   insertGroupMessage,
   parseOneOffOrder,
+  previewGroupUpdate,
   processGroupMessages
 } from '../src/business/groupUpdates';
 import { dueRows } from '../src/business/delSheet';
@@ -51,6 +52,56 @@ beforeEach(() => {
 
 afterAll(() => {
   fs.rmSync(SHEET_DIR, { recursive: true, force: true });
+});
+
+describe('previewGroupUpdate', () => {
+  it('previews the exact hold staff intake would apply and preserves the original draft', async () => {
+    db.pragma('query_only = ON');
+    const draft = '  Hold Neeraj Rathore for 1 week  ';
+    const preview = await previewGroupUpdate(db, draft, TODAY);
+    expect(preview).toMatchObject({ mode: 'preview', draft });
+    // The staff parser interprets verb-first "hold" as indefinite, even with a duration in the tail.
+    expect(preview.answer).toMatch(/Neeraj Rathore \(#100\).*indefinitely/);
+    expect(statusOf('100')).toBe('ACTIVE');
+    expect(count('SELECT COUNT(*) AS n FROM group_messages')).toBe(0);
+  });
+
+  it('uses the effective planned date for a skip and reports a remaining-cycle renewal as a request', async () => {
+    db.exec(`INSERT INTO cycles (id, subscription_id) VALUES (5, 1);
+             INSERT INTO deliveries (cycle_id, planned_date, changed_date)
+             VALUES (5, '2026-07-05', '2026-07-08');`);
+    db.pragma('query_only = ON');
+    const skip = await previewGroupUpdate(db, 'Skip Neeraj Rathore', TODAY);
+    expect(skip.answer).toContain('2026-07-08 to 2026-07-15');
+    const renew = await previewGroupUpdate(db, 'Renew Neeraj Rathore', TODAY);
+    expect(renew.answer).toMatch(/renewal request.*still has 1 planned/i);
+  });
+
+  it('previews a new cycle using the same dates and amount as the renewal engine', async () => {
+    db.pragma('query_only = ON');
+    const renew = await previewGroupUpdate(db, 'Renew Hardik Shah', TODAY);
+    expect(renew.answer).toMatch(/4 deliveries starting 2026-07-07.*₹2,200 pending/);
+    expect(count('SELECT COUNT(*) AS n FROM cycles')).toBe(0);
+  });
+
+  it('identifies ambiguous names and distinguishes a payment remark from payment verification', async () => {
+    db.pragma('query_only = ON');
+    expect((await previewGroupUpdate(db, 'Hold Priya', TODAY)).answer).toMatch(/Review.*ambiguous/);
+    const note = await previewGroupUpdate(db, 'Hardik Shah - paid 1500 by UPI', TODAY);
+    expect(note.answer).toMatch(/remark for Hardik Shah \(#101\)/);
+    expect(note.answer).toMatch(/verify the payment/);
+  });
+
+  it('shows the proposed one-time order and payment flag without creating an order', async () => {
+    const draft = 'Send tomorrow by 10 am to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nPaytm paid 700';
+    db.pragma('query_only = ON');
+    const result = await previewGroupUpdate(db, draft, TODAY);
+    expect(result.draft).toBe(draft);
+    expect(result.answer).toContain('Chandrima on 2026-07-07, By 10 am');
+    expect(result.answer).toMatch(/₹700.*completed/);
+    expect(result.answer).toMatch(/check the payment receipt/i);
+    expect(count('SELECT COUNT(*) AS n FROM one_time_orders')).toBe(0);
+  });
 });
 
 describe('processGroupMessages', () => {

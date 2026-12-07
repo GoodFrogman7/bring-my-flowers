@@ -29,7 +29,11 @@ interface SubscriptionRow {
   day2: string;
 }
 
-export function createNextCycle(db: BusinessDb, customerId: string, today: string): RenewalResult {
+type NextCyclePlan =
+  | { ok: false; message: string }
+  | { ok: true; subscription: SubscriptionRow; dates: string[] };
+
+export function planNextCycle(db: BusinessDb, customerId: string, today: string): NextCyclePlan {
   const subscription = db.prepare(`
     SELECT id, package_name, pack_amount, frequency, day, day2
     FROM subscriptions WHERE customer_id = ? ORDER BY status = 'CLOSED', id DESC LIMIT 1
@@ -50,9 +54,6 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
   }
 
   const biweekly = subscription.frequency === 'BIWEEKLY';
-  const deliveriesPlanned = biweekly ? 8 : 4;
-  const perDelivery = subscription.pack_amount / deliveriesPlanned;
-
   const lastDelivery = (db.prepare(`
     SELECT MAX(COALESCE(NULLIF(d.changed_date, ''), d.planned_date)) AS last_date
     FROM deliveries d JOIN cycles cy ON d.cycle_id = cy.id
@@ -65,7 +66,17 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
   const firstDate = weekdays.length > 0 ? nextOnWeekdays(after, weekdays) : addDays(today, 1);
   const otherDay = weekdays.find(weekday => weekday !== weekdayOf(firstDate));
   const day2 = otherDay === undefined ? '' : weekdayLabel(otherDay);
+  return { ok: true, subscription, dates: cycleDates(firstDate, subscription.frequency, day2) };
+}
 
+export function createNextCycle(db: BusinessDb, customerId: string, today: string): RenewalResult {
+  const plan = planNextCycle(db, customerId, today);
+  if (!plan.ok) return plan;
+  const { subscription, dates } = plan;
+  const firstDate = dates[0];
+  const deliveriesPlanned = dates.length;
+  const biweekly = subscription.frequency === 'BIWEEKLY';
+  const perDelivery = subscription.pack_amount / deliveriesPlanned;
   db.transaction(() => {
     const cycleId = db.prepare(`
       INSERT INTO cycles (subscription_id, renewal_date, deliveries_planned, pack_amount,
@@ -76,7 +87,7 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
 
     const insertDelivery = db.prepare(`
       INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (?, ?, ?, 'PLANNED')`);
-    cycleDates(firstDate, subscription.frequency, day2).forEach((date, index) => {
+    dates.forEach((date, index) => {
       insertDelivery.run(cycleId, index + 1, date);
     });
 

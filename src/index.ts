@@ -25,7 +25,7 @@ import { BusinessMessageHandler } from './business/businessHandler';
 import { GroupAssistant } from './business/groupAssistant';
 import { insertGroupMessage } from './business/groupUpdates';
 import { GroupUpdatesScheduler, ownerSheetDmEnabled } from './scheduler/groupUpdates';
-import { createCloudProvider } from './llm/provider';
+import { createOwnerQa } from './business/ownerQa';
 import { startDashboard } from './dashboard/dashboard';
 import { acquireBusinessLock } from './utils/instanceLock';
 import { loadConfig, ensureDirectories, envFlag } from './utils/config';
@@ -142,11 +142,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
   const sheetDmOn = ownerSheetDmEnabled();
   const ownerDm = sheetDmOn ? config.whatsapp.owners : [];
 
-  // Read-only: the cloud LLM powers answers in the group and dashboard, never parsing or mutations.
-  const cloudProvider = createCloudProvider();
-  if (cloudProvider) {
-    logger.info({ provider: cloudProvider.name }, 'Cloud LLM enabled for owner Q&A (read-only tools)');
-  }
+  const { description: qaMode, ...ownerQa } = createOwnerQa(config.ollama);
 
   const buildHandler = (sender: MessageSender) => new BusinessMessageHandler({
     db,
@@ -222,7 +218,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
         sender: linkedBot,
         groupJid: updatesGroupJid,
         ollama: ollamaClient,
-        provider: cloudProvider ?? undefined,
+        ...ownerQa,
         delSheetDir: DATA_DIR
       });
       linkedBot.onGroupMessage((participant, message, metadata) =>
@@ -255,12 +251,12 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
       sender: bot,
       groupJid: 'dashboard-local',
       ollama: ollamaClient,
-      provider: cloudProvider ?? undefined
+      ...ownerQa
     });
     dashboardServer = startDashboard({
       db,
       answer: (question, today) => qa.answer(question, today),
-      answerDetailed: (question, today) => qa.answerDetailed(question, today),
+      answerDetailed: (question, today, history) => qa.answerDetailed(question, today, history),
       port: dashboardPort,
       delSheetDir: DATA_DIR,
       sessionPath: config.whatsapp.sessionPath,
@@ -271,11 +267,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
         stage: text => insertGroupMessage(db, 'dashboard', text, new Date().toISOString()),
         apply: () => groupScheduler!.runOnce()
       },
-      qaMode: cloudProvider
-        ? `Cloud AI (${cloudProvider.name}) with read-only tools`
-        : ollamaClient
-          ? 'Local read-only tools + optional Ollama fallback'
-          : 'Local read-only tools (no Ollama required)'
+      qaMode
     });
   }
 
@@ -289,11 +281,6 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
   const nightlyDm = sheetDmOn
     ? ` + owner DM (${config.whatsapp.owners.join(', ') || 'none'})`
     : ' (personal DMs OFF)';
-  const qaDescription = cloudProvider
-    ? `cloud (${cloudProvider.name}) with read-only tools`
-    : ollamaClient
-      ? 'local read-only tools + optional Ollama fallback'
-      : 'local read-only tools + deterministic fallback';
 
   logger.info('Business mode operational');
   console.log([
@@ -307,7 +294,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
       : GROUP_POSTING_PAUSED
         ? 'Group bot: silent listener, stores every message and posts nothing (GROUP_POSTING_PAUSED)'
         : 'Group bot: answers only when called (Bot, / Flower Bot, / BMF,)',
-    `Owner Q&A: ${qaDescription}`,
+    `Owner Q&A: ${qaMode}`,
     `Dashboard: ${dashboardServer ? `http://localhost:${dashboardPort}` : 'disabled (DASHBOARD_PORT=0)'}`,
     ''
   ].join('\n'));
@@ -336,9 +323,8 @@ async function main() {
     const config = loadConfig();
     ensureDirectories(config);
 
-    // Business mode needs no local model. Ollama stays out of the process unless a
-    // legacy mode or BUSINESS_USE_OLLAMA=1 asks for it, so startup does not depend
-    // on a second service.
+    // This client serves the legacy bot and optional intake classifier. Owner
+    // chat connects to its local model on demand after the dashboard starts.
     const useOllama = mode !== 'business' || envFlag(process.env.BUSINESS_USE_OLLAMA);
     const ollamaClient = useOllama
       ? new OllamaClient(config.ollama.endpoint, config.ollama.model, config.ollama.timeout)
@@ -355,7 +341,7 @@ async function main() {
         logger.warn(`Ollama not responding - will use deterministic fallbacks. Run: ollama pull ${config.ollama.model}`);
       }
     } else {
-      logger.info('Business mode: Ollama disabled; deterministic rules and read-only tools are active');
+      logger.info('Business intake uses deterministic rules');
     }
 
     if (mode === 'business') {

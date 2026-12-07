@@ -17,8 +17,8 @@ let db: BusinessDb;
 let server: http.Server;
 let base: string;
 
-async function request(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
-  const response = await fetch(`${base}${path}`, {
+async function request(method: string, path: string, body?: unknown, origin = base): Promise<{ status: number; json: any }> {
+  const response = await fetch(`${origin}${path}`, {
     method,
     headers: { 'Content-Type': 'application/json' },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
@@ -107,6 +107,32 @@ describe('owner dashboard', () => {
     const chat = await request('POST', '/api/chat', { question: 'how are sales?' });
     expect(chat.json.answer).toBe('echo: how are sales?');
     expect((await request('POST', '/api/chat', {})).status).toBe(400);
+    expect((await request('POST', '/api/chat', { question: 'x'.repeat(2001) })).status).toBe(400);
+  });
+
+  it('accepts bounded user-question history and returns the evidence for the reply', async () => {
+    const answerDetailed = vi.fn(async (_q: string, _today: string, _history?: readonly string[]) => ({
+      answer: '1 delivery', mode: 'ollama', sources: ['Delivery schedule']
+    }));
+    const detailed = startDashboard({ db, answer: async () => '', answerDetailed, port: 0, today: () => TODAY });
+    try {
+      await new Promise<void>(resolve => detailed.on('listening', resolve));
+      const origin = `http://127.0.0.1:${(detailed.address() as AddressInfo).port}`;
+      const history = ['How many deliveries today?'];
+      const question = 'And tomorrow?';
+      const chat = await request('POST', '/api/chat', { question, history }, origin);
+      expect(chat.json).toMatchObject({ answer: '1 delivery', sources: ['Delivery schedule'], mode: 'ollama' });
+      expect(answerDetailed).toHaveBeenCalledWith(question, TODAY, history);
+      const original = 'Preview:   Hold Dash Customer\n  ';
+      await request('POST', '/api/chat', { question: original }, origin);
+      expect(answerDetailed).toHaveBeenCalledWith(original, TODAY, []);
+      for (const invalid of [null, {}, [''], ['a', 'b', 'c'], ['a'.repeat(501)], [{ role: 'assistant', content: 'ok' }]]) {
+        expect((await request('POST', '/api/chat', { question, history: invalid }, origin)).status).toBe(400);
+      }
+      expect(answerDetailed).toHaveBeenCalledTimes(2);
+    } finally {
+      await new Promise<void>(resolve => detailed.close(() => resolve()));
+    }
   });
 
   it('reports health and connection status', async () => {

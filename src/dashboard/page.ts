@@ -1,3 +1,5 @@
+import { MAX_HISTORY_CHARS, MAX_HISTORY_QUESTIONS, MAX_QUESTION_CHARS } from '../business/ownerChatLimits';
+
 /**
  * Owner console, WhatsApp link page and sign-in page. Each is inline HTML, CSS
  * and JS so business mode needs no static build step.
@@ -8,9 +10,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f1714">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600;9..40;700&display=swap" rel="stylesheet">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
@@ -246,7 +245,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     box-shadow: 0 8px 24px rgba(196,92,106,0.25);
   }
   .toolbar { display: flex; gap: 10px; align-items: center; margin: 20px 0; flex-wrap: wrap; }
-  input[type="date"], input[type="text"] {
+  input[type="date"], input[type="text"], #chat-input {
     font-family: var(--sans); font-size: 14px; padding: 11px 14px;
     border: 1px solid var(--line); border-radius: 12px; background: var(--white);
   }
@@ -254,7 +253,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   #chat-log { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; min-height: 300px; }
   .bubble {
     max-width: 78%; padding: 14px 18px; border-radius: 16px; white-space: pre-wrap;
-    font-size: 14px; line-height: 1.5; animation: fadeUp 0.3s ease both;
+    font-size: 14px; line-height: 1.5; animation: fadeUp 0.3s ease both; overflow-wrap: anywhere;
   }
   .bubble.you { align-self: flex-end; background: var(--brand); color: #f4faf7; border-bottom-right-radius: 4px; }
   .bubble.bot {
@@ -262,6 +261,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     border-bottom-left-radius: 4px; box-shadow: var(--shadow-sm);
   }
   .bubble.thinking { color: var(--muted); font-style: italic; background: transparent; border: none; box-shadow: none; }
+  .bubble .action { display: block; margin-top: 10px; }
   .mode-chip { display: block; font-size: 10px; color: var(--muted); margin-top: 8px; letter-spacing: 0.06em; text-transform: uppercase; }
   .prompt-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
   .prompt-chips button {
@@ -281,7 +281,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     background: rgba(244,247,245,0.92); backdrop-filter: blur(16px);
     border-top: 1px solid var(--line); padding: 14px 28px;
   }
-  #chat-form input { flex: 1; }
+  #chat-input { flex: 1; min-width: 0; resize: vertical; max-height: 20vh; }
   .empty { color: var(--muted); padding: 32px; text-align: center; font-weight: 400; }
   .hidden { display: none !important; }
 
@@ -439,9 +439,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <button type="button" data-q="Who owes the most?">Top debtors</button>
         <button type="button" data-q="Pending payments summary">Collections</button>
         <button type="button" data-q="What needs review?">Review queue</button>
+        <button type="button" id="new-chat" class="hidden">New chat</button>
       </div>
-      <div id="chat-log">
-        <div class="bubble bot">Ask about deliveries, payments, customers, or stock. Same read-only intelligence as group Q&amp;A.</div>
+      <div id="chat-log" role="log" aria-label="Owner conversation" aria-live="polite">
+        <div class="bubble bot" id="chat-intro">Ask about deliveries, collections, customers, or flowers to buy. To preview a staff update, type “Preview:” followed by the original message.</div>
       </div>
     </section>
 
@@ -486,8 +487,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
 <div id="toast"></div>
 <form id="chat-form" class="hidden">
-  <input type="text" id="chat-input" placeholder="Ask about the business…" autocomplete="off">
-  <button class="action" type="submit">Send</button>
+  <textarea id="chat-input" rows="1" maxlength="${MAX_QUESTION_CHARS}" placeholder="Ask about the business…" aria-label="Question or staff update" autocomplete="off"></textarea>
+  <button class="action" id="chat-send" type="submit">Send</button>
 </form>
 
 <script>
@@ -518,7 +519,7 @@ function switchTab(name) {
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 
-document.querySelectorAll('.prompt-chips button').forEach(btn => {
+document.querySelectorAll('.prompt-chips button[data-q]').forEach(btn => {
   btn.onclick = () => { el('chat-input').value = btn.dataset.q; el('chat-form').requestSubmit(); };
 });
 
@@ -834,27 +835,89 @@ async function resolveReview(id) {
   if (!document.querySelector('.review-item')) loadReview();
 }
 
+const recentQuestions = [];
+
+function chatBubble(kind, message) {
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble ' + kind;
+  bubble.textContent = message;
+  el('chat-log').appendChild(bubble);
+  return bubble;
+}
+
+function reviewDraft(draft) {
+  const input = el('manual-update-text');
+  if (el('apply-update').disabled) {
+    toast('Wait for the current update to finish.');
+    return;
+  }
+  if (input.value.trim() && input.value !== draft && !window.confirm('Replace your unsaved Overview text with this draft?')) return;
+  switchTab('home');
+  input.value = draft;
+  setManualStatus('Review this draft before applying. Apply processes all saved updates, renews eligible subscriptions and prepares tomorrow’s sheet.');
+  input.focus();
+  input.scrollIntoView({ block: 'center' });
+}
+
+el('new-chat').onclick = () => {
+  recentQuestions.length = 0;
+  el('chat-log').replaceChildren(el('chat-intro'));
+  el('new-chat').classList.add('hidden');
+  el('chat-input').value = '';
+  el('chat-input').focus();
+};
+
+el('chat-input').onkeydown = event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    el('chat-form').requestSubmit();
+  }
+};
+
 el('chat-form').onsubmit = async event => {
   event.preventDefault();
   const input = el('chat-input');
-  const question = input.value.trim();
-  if (!question) return;
+  const question = input.value;
+  if (!question.trim() || el('chat-send').disabled) return;
   input.value = '';
-  const log = el('chat-log');
-  log.insertAdjacentHTML('beforeend', '<div class="bubble you">' + question.replace(/</g, '&lt;') + '</div>');
-  log.insertAdjacentHTML('beforeend', '<div class="bubble bot thinking" id="thinking">Thinking…</div>');
+  const buttons = document.querySelectorAll('.prompt-chips button, #chat-send');
+  buttons.forEach(button => { button.disabled = true; });
+  el('new-chat').classList.remove('hidden');
+  chatBubble('you', question);
+  const reply = chatBubble('bot thinking', 'Thinking…');
   window.scrollTo(0, document.body.scrollHeight);
   try {
     const data = await getJson('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, history: recentQuestions })
     });
-    el('thinking').outerHTML = '<div class="bubble bot">' + data.answer.replace(/</g, '&lt;') +
-      '<div class="mode-chip">' + (data.mode || 'bot') + '</div></div>';
+    reply.textContent = data.answer;
+    const evidence = document.createElement('div');
+    evidence.className = 'mode-chip';
+    const labels = [data.mode, ...(data.sources || [])];
+    evidence.textContent = labels.filter(Boolean).join(' · ');
+    reply.appendChild(evidence);
+    if (data.draft && !el('manual-updates-panel').classList.contains('hidden')) {
+      const review = document.createElement('button');
+      review.type = 'button';
+      review.className = 'action secondary';
+      review.textContent = 'Review on Overview';
+      review.onclick = () => reviewDraft(data.draft);
+      reply.appendChild(review);
+    }
+    if (data.draft || data.mode === 'preview' || question.length > ${MAX_HISTORY_CHARS}) {
+      recentQuestions.length = 0;
+    } else {
+      recentQuestions.push(question);
+      if (recentQuestions.length > ${MAX_HISTORY_QUESTIONS}) recentQuestions.shift();
+    }
   } catch (e) {
-    el('thinking').outerHTML = '<div class="bubble bot">' + (e.message || 'Error') + '</div>';
+    reply.textContent = e.message || 'Could not answer this question.';
+  } finally {
+    reply.classList.remove('thinking');
+    buttons.forEach(button => { button.disabled = false; });
   }
-  window.scrollTo(0, document.body.scrollHeight);
+  if (!el('tab-chat').classList.contains('hidden')) window.scrollTo(0, document.body.scrollHeight);
 };
 
 loadOverview();
@@ -869,7 +932,6 @@ export const LINK_HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f1714">
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <title>Link WhatsApp — Bring My Flowers</title>
 <style>
   :root { --brand:#0f1714; --accent:#c45c6a; --muted:#7a8f86; --serif:"Instrument Serif", Georgia, serif; --sans:"DM Sans", system-ui, sans-serif; }
@@ -943,7 +1005,6 @@ export const LOGIN_HTML = `<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="BMF">
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <title>Sign in — Bring My Flowers</title>
 <style>
   :root { --brand:#0f1714; --accent:#c45c6a; --muted:#7a8f86; --serif:"Instrument Serif", Georgia, serif; --sans:"DM Sans", system-ui, sans-serif; }

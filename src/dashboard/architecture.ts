@@ -8,7 +8,6 @@ export const ARCHITECTURE_HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bring My Flowers — Architecture (Business Mode)</title>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg: #0c1210;
@@ -161,8 +160,8 @@ export const ARCHITECTURE_HTML = `<!DOCTYPE html>
       <div class="flow">
         <div class="node live">
           <span class="tag live">Live</span>
-          <h3>On-demand Q&amp;A</h3>
-          <p>Claude/OpenAI with read-only DB tools → local tools → Ollama fallback. Cannot mutate orders or payments.</p>
+          <h3>Local owner assistant</h3>
+          <p>Ollama selects read-only lookups. SQLite supplies the figures. Staff can preview an update in chat and apply it from Overview.</p>
         </div>
         <div class="arrow">↓</div>
         <div class="node future">

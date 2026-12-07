@@ -1,6 +1,20 @@
-# Bring My Flowers — WhatsApp Chatbot
+# Bring My Flowers
 
-Automated WhatsApp chatbot for a flower delivery business. It classifies customer messages with a local LLM (Ollama), takes orders through a multi-turn conversation, manages inventory, notifies delivery personnel, and sends owners a daily business summary.
+The owner console runs the flower subscription business on SQLite. A local Ollama model helps the owner look up deliveries, balances, procurement and shop policies, and preview staff updates. The project also includes WhatsApp bots for customer ordering.
+
+## Try the local owner assistant
+
+Install Node.js 22 or 24 LTS and open Ollama on the same computer. From the project folder, run these commands. [Ollama downloads](https://ollama.com/download)
+
+```sh
+npm ci
+ollama pull llama3.2:3b
+npm run demo:agent
+```
+
+Open **http://127.0.0.1:8789** and choose **Ask the bot**. The demo has fictional customers and deliveries. Try “How much does Mira Petal owe?”, “How many deliveries are due today?”, then “And tomorrow?”. Try “Preview: Hold Mira Petal” to inspect the proposed change. Closing the demo discards its records.
+
+Run `npm run test:local-agent` for an end-to-end check of the model, database lookups and preview. Both commands use a model already downloaded to Ollama. They accept `OLLAMA_ENDPOINT` and `OLLAMA_MODEL` from the process environment.
 
 ## Deployment modes
 
@@ -25,26 +39,25 @@ npm run start:enhanced     # node dist/index.js enhanced
 
 ## Quick start
 
-For the real flower-subscription operation and owner console:
+For the shop’s existing installation, set `LLM_PROVIDER=ollama` in its `.env`, keep its current database path, and restart the console. For a new installation, copy the business configuration and supply a populated business database.
 
 ```bash
 # 1. Install dependencies
-npm install
+npm ci
 
 # 2. Configure the business console
 #    Copy config/business.env.template to .env (dashboard mode needs no WhatsApp setup)
 cp config/business.env.template .env
 
-# 3. Build and run
+# 3. Set BUSINESS_DB in .env to the shop's populated SQLite database.
+#    For an initial import into a new database, see docs/BUSINESS.md.
 npm run build
 npm run start:business
 ```
 
-Business mode does not require Ollama: deterministic rules handle operational
-updates and the owner console uses read-only database tools. Set
-`BUSINESS_USE_OLLAMA=1` only if you explicitly want a local language-model
-fallback for unusual messages. The older generic customer-bot modes still use
-Ollama and are documented in [docs/SETUP.md](docs/SETUP.md).
+**How owner chat works.** The model receives the question, the last two questions in that browser tab for follow-ups, and the available lookup descriptions. The app validates its choices, reads the current local records and displays the results with their sources. Dates follow the shop’s time zone in India. Staff can check a draft in chat and move it to Overview to apply it.
+
+The business template selects `LLM_PROVIDER=ollama` and a model on the same PC. Basic questions still work through database shortcuts when the model is unavailable. Set `LLM_PROVIDER=tools` to use only those shortcuts. The separate `BUSINESS_USE_OLLAMA` switch controls optional help interpreting incoming operational messages. [Owner console guide](docs/OWNER-CONSOLE.md)
 
 ### Recommended simple path
 
@@ -114,6 +127,7 @@ npm test                 # Vitest suite (LLM mocked — no Ollama needed)
 npm run sandbox          # interactive business-mode test, isolated from production
 npm run test:sandbox     # automated sandbox safety smoke test
 npm run test:ollama      # live Ollama smoke test
+npm run test:local-agent # exercise the owner agent via HTTP with a real local model
 npm run add:sample       # seed sample Excel data
 ```
 
@@ -125,23 +139,13 @@ source). Test updates, sheets, and Q&A without touching live data.
 | Command | What it does |
 |---------|----------------|
 | `update …` | Stage a group message (use `\n` for line breaks) |
-| `ask …` | Same as `Bot, …` in WhatsApp |
+| `ask …` | Ask the owner assistant about the sandbox copy |
 | `process` | Run the conservative parser |
 | `sheet 2026-07-15` | Process + generate sheet |
 | `dashboard` | Open the owner dashboard on port 8788 |
 | `status` | Pending updates, review count |
 
-**Smarter answers** — add to `.env` (customer data is sent to the provider):
-
-```env
-LLM_PROVIDER=anthropic
-ANTHROPIC_API_KEY=sk-ant-...
-# or LLM_PROVIDER=openai + OPENAI_API_KEY=sk-...
-```
-
-Without an API key, the bot still uses **local read-only tools** (who owes the
-most, how much a customer owes, today's delivery totals) before falling back to
-Ollama.
+The sandbox uses the same owner Q&A configuration as the business console. Selecting `LLM_PROVIDER=anthropic` or `LLM_PROVIDER=openai` and providing that service’s API key enables hosted Q&A. In those modes the selected service receives the question and tool results, including customer data.
 
 ### Owner Console (Windows app for your uncle)
 

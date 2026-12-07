@@ -9,6 +9,8 @@ import { BusinessDb } from '../business/db';
 import { dueRows, writeDelSheetDetailed } from '../business/delSheet';
 import { renewalsDue } from '../business/paymentRun';
 import { formatGroupSummary } from '../business/groupUpdates';
+import type { OwnerAnswer } from '../business/localAgent';
+import { MAX_HISTORY_CHARS, MAX_HISTORY_QUESTIONS, MAX_QUESTION_CHARS } from '../business/ownerChatLimits';
 import { addDays, todayIST } from '../business/dates';
 import { primaryPhone } from '../business/parse';
 import { WhatsAppHealth } from '../bot/whatsapp';
@@ -35,8 +37,8 @@ import logger from '../utils/logger';
 export interface DashboardOptions {
   db: BusinessDb;
   answer: (question: string, today: string) => Promise<string>;
-  /** Preferred when set: its result includes the answer mode shown in the chat. */
-  answerDetailed?: (question: string, today: string) => Promise<{ answer: string; mode: string }>;
+  /** History belongs to this browser tab. Each entry is a previous user question. */
+  answerDetailed?: (question: string, today: string, history?: readonly string[]) => Promise<OwnerAnswer>;
   port: number;
   delSheetDir?: string;
   today?: () => string;
@@ -401,16 +403,24 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.post('/api/chat', async (req, res) => {
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (!question) return sendError(res, 400, 'question is required');
+    const question = typeof req.body?.question === 'string' ? req.body.question : '';
+    if (!question.trim()) return sendError(res, 400, 'question is required');
+    if (question.length > MAX_QUESTION_CHARS) {
+      return sendError(res, 400, `Use at most ${MAX_QUESTION_CHARS} characters per question.`);
+    }
+    const history: unknown = req.body.history === undefined ? [] : req.body.history;
+    if (!Array.isArray(history) || history.length > MAX_HISTORY_QUESTIONS ||
+        !history.every(q => typeof q === 'string' && q.trim().length > 0 && q.length <= MAX_HISTORY_CHARS)) {
+      return sendError(res, 400, 'Invalid chat history.');
+    }
     try {
       if (options.answerDetailed) {
-        res.json(await options.answerDetailed(question, today()));
+        res.json(await options.answerDetailed(question, today(), history));
         return;
       }
-      res.json({ answer: await answer(question, today()), mode: 'unknown' });
+      res.json({ answer: await answer(question.trim(), today()), mode: 'unknown' });
     } catch (error) {
-      logger.error({ error, question }, 'Dashboard chat failed');
+      logger.error({ error }, 'Dashboard chat failed');
       sendError(res, 500, 'Answering failed — check the logs.');
     }
   });

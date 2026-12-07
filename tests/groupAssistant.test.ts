@@ -128,7 +128,7 @@ describe('GroupAssistant.handle', () => {
     await assistant.handle('919999999999', 'Bot, how many deliveries today?');
     expect(sender.sent).toHaveLength(1);
     expect(sender.sent[0].to).toBe('g@g.us');
-    expect(sender.sent[0].message).toContain('1 deliveries due');
+    expect(sender.sent[0].message).toContain('1 delivery on');
     // Questions are answered, not staged
     expect(stagedCount()).toBe(2);
   });

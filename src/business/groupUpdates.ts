@@ -1,6 +1,8 @@
 import { BusinessDb } from './db';
 import { Instruction, isNewOrder, parseTargetDate } from './instructions';
-import { applyInstruction, CustomerRecord } from './actions';
+import { applyInstruction, currentSubscription, CustomerRecord, effectiveDate, upcomingDeliveries } from './actions';
+import { addDays } from './dates';
+import { planNextCycle } from './renewal';
 import { appendRemark } from './remarks';
 import { generateOneOffOrderId } from '../utils/ids';
 import { OllamaClient } from '../llm/ollama';
@@ -216,7 +218,9 @@ export function parseOneOffOrder(text: string, today: string): ParsedOneOffOrder
   };
 }
 
-const VERB_ACTIONS: Record<string, Instruction> = {
+type GroupInstruction = Extract<Instruction, { type: 'HOLD_INDEFINITE' | 'SKIP' | 'RESUME' | 'RENEW' }>;
+
+const VERB_ACTIONS: Record<string, GroupInstruction> = {
   hold: { type: 'HOLD_INDEFINITE' },
   skip: { type: 'SKIP', weeks: 1 },
   resume: { type: 'RESUME' }
@@ -261,15 +265,15 @@ interface ClassifyOutcome {
 type ProposedMutation =
   | { kind: 'NONE' }
   | { kind: 'CREATE_ORDER'; id: string; order: ParsedOneOffOrder }
-  | { kind: 'APPLY_INSTRUCTION'; customer: CustomerRecord; instruction: Instruction }
-  | { kind: 'APPEND_NOTE'; customerId: string; note: string };
+  | { kind: 'APPLY_INSTRUCTION'; customer: CustomerRecord; instruction: GroupInstruction }
+  | { kind: 'APPEND_NOTE'; customer: CustomerRecord; note: string };
 
 /** What processing a message would do. Decided first, written only by applyProposal. */
 interface ClassifyProposal extends Omit<ClassifyOutcome, 'actionTaken'> {
   mutation: ProposedMutation;
 }
 
-function proposeInstruction(customer: CustomerRecord, instruction: Instruction): ClassifyProposal {
+function proposeInstruction(customer: CustomerRecord, instruction: GroupInstruction): ClassifyProposal {
   return {
     classification: 'CUSTOMER_UPDATE',
     matchedCustomerId: customer.id,
@@ -288,7 +292,7 @@ function proposeCustomerUpdate(customer: CustomerRecord, verb: string | null, re
     matchedCustomerId: customer.id,
     matchedOrderId: null,
     escalated: false,
-    mutation: { kind: 'APPEND_NOTE', customerId: customer.id, note: note.slice(0, 150) }
+    mutation: { kind: 'APPEND_NOTE', customer, note: note.slice(0, 150) }
   };
 }
 
@@ -385,6 +389,66 @@ async function classifyMessage(
   return uniqueCustomerProposal(db, name, customer => proposeCustomerUpdate(customer, verb, rest));
 }
 
+function previewInstruction(db: BusinessDb, customer: CustomerRecord, instruction: GroupInstruction, today: string): string {
+  const label = `${customer.name} (#${customer.id})`;
+  if (instruction.type === 'RENEW') {
+    const plan = planNextCycle(db, customer.id, today);
+    if (!plan.ok) return `This would record a renewal request for ${label} for staff follow-up. ${plan.message}`;
+    const { subscription, dates } = plan;
+    return `This would renew ${label} for ${dates.length} deliveries starting ${dates[0]}. The subscription would become active with ₹${subscription.pack_amount.toLocaleString('en-IN')} pending.`;
+  }
+  const subscription = currentSubscription(db, customer.id);
+  if (!subscription) return `${label} has no active or held subscription to update.`;
+  switch (instruction.type) {
+    case 'HOLD_INDEFINITE':
+      return `This would put the subscription for ${label} on hold indefinitely, until staff resume deliveries.`;
+    case 'RESUME':
+      return `This would resume the subscription for ${label} and reschedule any past-due planned deliveries.`;
+    case 'SKIP': {
+      const upcoming = upcomingDeliveries(db, subscription.id, today);
+      if (!upcoming.length) return `${label} has no upcoming planned deliveries to shift.`;
+      const first = effectiveDate(upcoming[0]);
+      const shifted = addDays(first, 7 * instruction.weeks);
+      const weeks = instruction.weeks === 1 ? '1 week' : `${instruction.weeks} weeks`;
+      return `This would shift ${upcoming.length} upcoming ${upcoming.length === 1 ? 'delivery' : 'deliveries'} for ${label} by ${weeks}. The next delivery would move from ${first} to ${shifted}.`;
+    }
+  }
+}
+
+/** Use the same proposal as standalone staff intake. Only the Overview intake can stage the draft. */
+export async function previewGroupUpdate(db: BusinessDb, text: string, today: string): Promise<{
+  answer: string; mode: string; draft?: string;
+}> {
+  if (!text.trim()) return { answer: 'Enter the staff update you want to preview.', mode: 'preview' };
+  const proposal = await classifyMessage(db, text.trim(), today);
+  const mutation = proposal.mutation;
+  let answer: string;
+  switch (mutation.kind) {
+    case 'NONE':
+      answer = `This update would go to Review. ${proposal.escalationReason}.`;
+      break;
+    case 'APPLY_INSTRUCTION':
+      answer = previewInstruction(db, mutation.customer, mutation.instruction, today);
+      break;
+    case 'APPEND_NOTE': {
+      const { customer, note } = mutation;
+      answer = `This would save “${note}” as a remark for ${customer.name} (#${customer.id}).`;
+      if (/\b(paid|payment|cash|upi|paytm|gpay|transferred)\b/i.test(note)) {
+        answer += ' A staff member must verify the payment separately to update the balance.';
+      }
+      break;
+    }
+    case 'CREATE_ORDER': {
+      const { order } = mutation;
+      const when = [order.date, order.timeSlot].filter(Boolean).join(', ');
+      answer = `This would create a one-time order for ${order.customerName} on ${when}.\n${order.address}\nPhone ${order.phone}\nThe order would record ₹${order.amount.toLocaleString('en-IN')} with payment marked ${order.paymentStatus.toLowerCase()}.`;
+      if (order.paymentStatus === 'COMPLETED') answer += ' Check the payment receipt before applying this status.';
+      break;
+    }
+  }
+  return { answer, mode: 'preview', draft: text };
+}
+
 function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string): ClassifyOutcome {
   let actionTaken = '';
   switch (proposal.mutation.kind) {
@@ -408,8 +472,8 @@ function applyProposal(db: BusinessDb, proposal: ClassifyProposal, today: string
       break;
     }
     case 'APPEND_NOTE': {
-      const { customerId, note } = proposal.mutation;
-      appendRemark(db, customerId, `Group note: ${note}`, today);
+      const { customer, note } = proposal.mutation;
+      appendRemark(db, customer.id, `Group note: ${note}`, today);
       actionTaken = `Note appended: ${note}`;
       break;
     }

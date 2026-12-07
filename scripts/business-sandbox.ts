@@ -17,7 +17,8 @@ import { todayIST } from '../src/business/dates';
 import { GroupAssistant } from '../src/business/groupAssistant';
 import { formatGroupSummary, processGroupMessages } from '../src/business/groupUpdates';
 import { OllamaClient } from '../src/llm/ollama';
-import { createCloudProvider } from '../src/llm/provider';
+import { createOwnerQa } from '../src/business/ownerQa';
+import { loadConfig } from '../src/utils/config';
 import { startDashboard } from '../src/dashboard/dashboard';
 
 const SMOKE = process.argv.includes('--smoke');
@@ -86,19 +87,17 @@ async function main(): Promise<void> {
   await prepareSandbox();
   const db = openDb(SANDBOX_DB);
   const sender = new ConsoleSender();
+  const config = loadConfig();
   const ollama = process.env.SANDBOX_USE_OLLAMA === '1'
-    ? new OllamaClient(
-      process.env.OLLAMA_ENDPOINT ?? 'http://localhost:11434',
-      process.env.OLLAMA_MODEL ?? 'llama3.2:3b'
-    )
+    ? new OllamaClient(config.ollama.endpoint, config.ollama.model, config.ollama.timeout)
     : undefined;
-  const cloudProvider = createCloudProvider();
+  const { description: qaMode, ...ownerQa } = createOwnerQa(config.ollama);
   const assistant = new GroupAssistant({
     db,
     sender,
     groupJid: 'sandbox-updates@g.us',
     ollama,
-    provider: cloudProvider ?? undefined,
+    ...ownerQa,
     delSheetDir: OUTPUT_DIR
   });
 
@@ -131,9 +130,7 @@ async function main(): Promise<void> {
 
   console.log(`\nSafe business sandbox ready.`);
   console.log(`Production is read-only. Test changes go to: ${SANDBOX_DB}`);
-  console.log(`Answering: ${cloudProvider
-    ? `cloud (${cloudProvider.name}) with read-only tools`
-    : 'local read-only tools → Ollama → deterministic fallback (set LLM_PROVIDER for cloud AI)'}`);
+  console.log(`Answering: ${qaMode}`);
   printHelp();
 
   const rl = readline.createInterface({ input: stdin, output: stdout });
@@ -155,7 +152,8 @@ async function main(): Promise<void> {
         });
         console.log('Staged silently, matching the real Updates group.');
       } else if (command === 'ask') {
-        await assistant.handle('sandbox-user', `Bot, ${payload}`);
+        const reply = await assistant.answerDetailed(payload, todayIST());
+        console.log(`\n${reply.answer}\n[${reply.mode}]\n`);
       } else if (command === 'raw') {
         await assistant.handle('sandbox-user', payload);
       } else if (command === 'process') {
@@ -170,12 +168,10 @@ async function main(): Promise<void> {
           dashboard = startDashboard({
             db,
             answer: (question, today) => assistant.answer(question, today),
-            answerDetailed: (question, today) => assistant.answerDetailed(question, today),
+            answerDetailed: (question, today, history) => assistant.answerDetailed(question, today, history),
             port: DASHBOARD_PORT,
             delSheetDir: OUTPUT_DIR,
-            qaMode: cloudProvider
-              ? `Cloud AI (${cloudProvider.name}) with read-only tools`
-              : 'Local read-only tools + Ollama fallback'
+            qaMode
           });
           console.log(`Dashboard on this sandbox copy: http://localhost:${DASHBOARD_PORT}`);
         }
