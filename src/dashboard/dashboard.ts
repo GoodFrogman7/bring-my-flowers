@@ -365,7 +365,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
     };
     const pendingTotal = scalar(PENDING_TOTAL_SQL);
     const reviewCount = scalar(`
-      SELECT COUNT(*) AS n FROM group_update_log WHERE escalated = 1 AND resolved_at IS NULL
+      SELECT COUNT(*) AS n FROM group_update_log WHERE escalated = 1 AND (resolved_at IS NULL OR trim(resolved_at)='')
     `);
     const staged = scalar(`SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL`);
     const customerCount = scalar(`SELECT COUNT(*) AS n FROM customers`);
@@ -423,14 +423,14 @@ export function startDashboard(options: DashboardOptions): http.Server {
 
   app.get('/api/review', (_req, res) => {
     const items = db.prepare(`
-      SELECT l.id, l.message_id, m.message_text, m.participant, m.received_at,
+      SELECT l.id, l.message_id, m.message_text, m.participant, m.received_at, m.external_message_id,
              l.classification, l.action_taken, l.escalation_reason, l.created_at
       FROM group_update_log l JOIN group_messages m ON m.id = l.message_id
-      WHERE l.escalated = 1 AND l.resolved_at IS NULL
+      WHERE l.escalated = 1 AND (l.resolved_at IS NULL OR trim(l.resolved_at)='')
       ORDER BY l.id DESC LIMIT 100
     `).all() as Array<{
       id: number; message_id: number; message_text: string; participant: string;
-      received_at: string; classification: string; action_taken: string;
+      received_at: string; external_message_id: string; classification: string; action_taken: string;
       escalation_reason: string; created_at: string;
     }>;
     res.json({
@@ -442,12 +442,42 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.post('/api/review/:id/resolve', (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    if (!Number.isFinite(id)) return sendError(res, 400, 'invalid id');
-    const result = db.prepare(`
-      UPDATE group_update_log SET resolved_at = ? WHERE id = ? AND escalated = 1 AND resolved_at IS NULL
-    `).run(new Date().toISOString(), id);
-    res.json({ resolved: result.changes === 1 });
+    const id = Number(req.params.id);
+    if (!/^[1-9]\d*$/.test(req.params.id) || !Number.isSafeInteger(id)) return sendError(res, 400, 'Choose a valid review item');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const evidenceRef = typeof req.body?.evidenceRef === 'string' ? req.body.evidenceRef.trim() : '';
+    if (!reason || reason.length > 1000) return sendError(res, 400, 'Add a resolution reason of at most 1,000 characters');
+    if (!evidenceRef || evidenceRef.length > 1000) return sendError(res, 400, 'Add a checked source reference of at most 1,000 characters');
+    try {
+      const result = db.transaction((): {status:number;error:string}|{resolved:boolean;alreadyResolved:boolean;auditId:number} => {
+        const review = db.prepare(`SELECT l.*,m.message_text,m.external_message_id,m.reply_to_external_id,m.received_at,m.participant
+          FROM group_update_log l JOIN group_messages m ON m.id=l.message_id WHERE l.id=? AND l.escalated=1`).get(id) as any;
+        if (!review) return { status: 404, error: 'Review item not found' };
+        if (review.resolved_at && String(review.resolved_at).trim()) {
+          const prior = db.prepare(`SELECT id,reason,after_json FROM group_corrections
+            WHERE correction_type='REVIEW_RESOLUTION' AND target_id=? ORDER BY id DESC LIMIT 1`).get(String(id)) as {id:number;reason:string;after_json:string}|undefined;
+          const after = prior ? JSON.parse(prior.after_json) : null;
+          if (prior && prior.reason === reason && after?.evidenceRef === evidenceRef) return { resolved: false, alreadyResolved: true, auditId: prior.id };
+          return { status: 409, error: 'This item is already resolved. Its existing resolution has not been changed.' };
+        }
+        if (db.prepare("SELECT 1 FROM delivery_proposals WHERE message_id=? AND status='PENDING'").get(review.message_id)) {
+          return { status: 409, error: 'Resolve the pending proposals in Prepare sheet before closing this review item.' };
+        }
+        const resolvedAt = new Date().toISOString();
+        const after = { reviewId: id, messageId: review.message_id, resolvedAt, reason, evidenceRef, resolutionChannel: 'owner-console' };
+        const audit = db.prepare(`INSERT INTO group_corrections(message_id,correction_type,target_id,before_json,after_json,reason,created_at)
+          VALUES(?,'REVIEW_RESOLUTION',?,?,?,?,?)`).run(review.message_id,String(id),JSON.stringify(review),JSON.stringify(after),reason,resolvedAt);
+        const update = db.prepare(`UPDATE group_update_log SET resolved_at=? WHERE id=? AND escalated=1
+          AND (resolved_at IS NULL OR trim(resolved_at)='')`).run(resolvedAt,id);
+        if (update.changes !== 1) throw new Error('Review state changed while saving resolution');
+        return { resolved: true, alreadyResolved: false, auditId: Number(audit.lastInsertRowid) };
+      }).immediate();
+      if ('error' in result) return sendError(res, result.status, result.error);
+      res.json(result);
+    } catch (error) {
+      logger.error({ error, reviewId: id }, 'Review resolution failed');
+      sendError(res, 500, 'Could not save the resolution. The review item was not cleared.');
+    }
   });
 
   app.post('/api/chat', async (req, res) => {

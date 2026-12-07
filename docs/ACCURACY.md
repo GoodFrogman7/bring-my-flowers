@@ -1,8 +1,11 @@
 # Delivery-sheet accuracy: why the bot was ~10–15% off, and what closes the gap
 
+**Historical replay report, retained for context.** The percentages below measure agreement under the October replay assumptions; they do not verify actual delivery, payment, current source completeness or launch readiness. The legacy `npm run accuracy` command is retired because it could migrate a database and present plan overlap as an operating PASS. Use [explicit workbook comparison](EVIDENCE-RECONCILIATION.md#comparing-delivery-workbooks) and the [current operating workflow](RUNNING-DELIVERY-WORKFLOW.md) instead. Do not lift the send pause or replace the current database based on these historical percentages.
+
 Measured 2026-10-20. The bot posts nothing to the WhatsApp group
-(`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`) until it reliably matches
-the team's own sheets on at least 95% of rows.
+(`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`). The historical target was
+95% row agreement; current acceptance also requires reviewed operational sources,
+resolved dispatch exceptions and an approved final version.
 
 ## Method
 
@@ -62,7 +65,7 @@ Mismatched rows on the 17 sheets after Aug 5, after the fixes:
 | reason | rows | where the information lives |
 |---|---|---|
 | New bouquet orders and new or gift subscribers after the Master | 83 | Pooja's phone, then posted in the Updates group |
-| Auto-renewed cycle the team did not continue (customer stopped at cycle end, or HDTNP, "hold due to non-payment") | 80 | payment follow-up, the customer's reply |
+| Auto-renewed cycle the team did not continue (customer stopped at cycle end, or HDTNP, "hold did not pay") | 80 | payment follow-up, the customer's reply |
 | Holds and skips ("Skip 1 week", "Hold till …", "Skip this Friday") | 48 | customer to Pooja, then the group |
 | Resumes from hold | 27 | the group |
 | Day moves and next-day re-sends ("returned, send tomorrow", replacements) | 32 | delivery boys' feedback, the group |
@@ -86,26 +89,8 @@ of the 205 that continued.
 - Duplicate and corrected sheet emails happen ("07th Aug Corrected", one email
   carrying the previous day's attachment). The replay prefers "Corrected".
 
-## What closes the gap
+## Current follow-up
 
-1. **Keep the bot's schedule at most a week old.** Within 7 days of a Master
-   import the bot is at 95.2%, and within 3 days at 96.9%. Until chat intake
-   carries everything above, re-import the team's current Master at least
-   weekly (`npm run import:master <Master.xlsx>`). Every 2–3 days keeps it
-   near 97%. Note that a re-import replaces the schedule tables, including
-   bouquets posted in the group that are not yet in the Master.
-2. **Then replace the Master with chat intake, largest gap first.** Measure
-   each step with `npm run replay` and `npm run accuracy`:
-   1. new bouquets and new subscribers,
-   2. cycle-end decisions (renew, stop, HDTNP),
-   3. holds and skips,
-   4. resumes,
-   5. day moves and re-sends.
-3. **Lift the pause** (`GROUP_POSTING_PAUSED = false`) once a replay over the
-   operating sync interval stays at or above 95%.
+Preserve each original bot and staff workbook, including revisions. Compare explicit files without opening the operating database. Keep duplicate IDs, cross-ID candidates, unknown amounts and source errors visible; a `Payment` cell is not automatically a receipt. The command and interpretation are documented in [EVIDENCE-RECONCILIATION.md](EVIDENCE-RECONCILIATION.md#comparing-delivery-workbooks).
 
-To re-run:
-
-```
-npm run replay -- <Master.xlsx> <day after the Master was saved> <out-dir> <folder of Del Sheet .xlsx files>
-```
+Establish an approved current customer/order baseline and review the changes since its cutoff. Resolve holds, dated pauses, replacements, cancellations and collection conditions with their original source references. Historical Master import/replay is a development operation on an isolated candidate, not a routine refresh of the operating database: it can replace schedules and omit later orders. Follow [RUNNING-DELIVERY-WORKFLOW.md](RUNNING-DELIVERY-WORKFLOW.md) for current commands, data requirements and supervised-day acceptance.

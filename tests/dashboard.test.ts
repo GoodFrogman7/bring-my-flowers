@@ -131,16 +131,83 @@ describe('owner dashboard', () => {
   });
 
   it('shows escalated messages in review and resolves them once', async () => {
-    insertGroupMessage(db, 'staff', 'Pink lilies', '2026-07-14T10:00:00.000Z');
+    const messageId = insertGroupMessage(db, 'staff', 'Pink lilies', '2026-07-14T10:00:00.000Z', { externalMessageId: 'fixture-review-source' });
     await processGroupMessages(db, TODAY);
 
     const review = await request('GET', '/api/review');
     expect(review.json.items).toHaveLength(1);
     const id = review.json.items[0].id;
 
-    expect((await request('POST', `/api/review/${id}/resolve`)).json.resolved).toBe(true);
-    expect((await request('POST', `/api/review/${id}/resolve`)).json.resolved).toBe(false);
+    const decision = { reason: '  Confirmed a context-only message; no order change required  ', evidenceRef: ' fixture-review-source ' };
+    const resolved = await request('POST', `/api/review/${id}/resolve`, decision);
+    expect(resolved.status).toBe(200);
+    expect(resolved.json.resolved).toBe(true);
+    expect((await request('POST', `/api/review/${id}/resolve`, decision)).json).toMatchObject({ resolved: false, alreadyResolved: true, auditId: resolved.json.auditId });
+    expect((await request('POST', `/api/review/${id}/resolve`, { ...decision, reason: 'Different decision' })).status).toBe(409);
     expect((await request('GET', '/api/review')).json.items).toHaveLength(0);
+    const audits = db.prepare('SELECT * FROM group_corrections').all() as any[];
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ id: resolved.json.auditId, message_id: messageId, correction_type: 'REVIEW_RESOLUTION', target_id: String(id), reason: decision.reason.trim() });
+    expect(JSON.parse(audits[0].before_json)).toMatchObject({ message_text: 'Pink lilies', external_message_id: 'fixture-review-source', resolved_at: null });
+    const resolvedAt = (db.prepare('SELECT resolved_at FROM group_update_log WHERE id=?').get(id) as any).resolved_at;
+    expect(JSON.parse(audits[0].after_json)).toMatchObject({ reviewId: id, messageId, resolvedAt, evidenceRef: decision.evidenceRef.trim(), resolutionChannel: 'owner-console' });
+    expect(db.prepare('SELECT message_text FROM group_messages WHERE id=?').get(messageId)).toEqual({ message_text: 'Pink lilies' });
+    expect(db.prepare('SELECT status FROM subscriptions').get()).toEqual({ status: 'ACTIVE' });
+    expect(db.prepare('SELECT collect FROM cycles').get()).toEqual({ collect: 1950 });
+  });
+
+  it('requires bounded text reasons and references before resolving a review item', async () => {
+    insertGroupMessage(db, 'fixture-staff', 'Unclear fixture update', '2026-07-14T10:00:00Z');
+    await processGroupMessages(db, TODAY);
+    const id = (await request('GET', '/api/review')).json.items[0].id;
+    for (const body of [undefined, {}, {reason:'',evidenceRef:'ref'}, {reason:'   ',evidenceRef:'ref'},
+      {reason:42,evidenceRef:'ref'}, {reason:'Checked',evidenceRef:{}}, {reason:'Checked',evidenceRef:''},
+      {reason:'x'.repeat(1001),evidenceRef:'ref'}, {reason:'Checked',evidenceRef:'x'.repeat(1001)}]) {
+      expect((await request('POST', `/api/review/${id}/resolve`, body)).status).toBe(400);
+    }
+    for (const invalid of ['0', '-1', `${id}extra`, '9007199254740992']) {
+      expect((await request('POST', `/api/review/${invalid}/resolve`, {reason:'Checked',evidenceRef:'ref'})).status).toBe(400);
+    }
+    expect((await request('POST', '/api/review/99999/resolve', {reason:'Checked',evidenceRef:'ref'})).status).toBe(404);
+    expect((await request('GET', '/api/review')).json.items).toHaveLength(1);
+    expect(db.prepare('SELECT count(*) n FROM group_corrections').get()).toEqual({n:0});
+  });
+
+  it('rolls back the audit if saving the resolution fails', async () => {
+    insertGroupMessage(db, 'fixture-staff', 'Unclear fixture update', '2026-07-14T10:00:00Z');
+    await processGroupMessages(db, TODAY);
+    const id = (await request('GET', '/api/review')).json.items[0].id;
+    db.exec("CREATE TRIGGER fixture_resolution_failure BEFORE UPDATE OF resolved_at ON group_update_log BEGIN SELECT RAISE(ABORT,'fixture write failure'); END;");
+    const result = await request('POST', `/api/review/${id}/resolve`, {reason:'Checked fixture',evidenceRef:'fixture-reference'});
+    expect(result.status).toBe(500);
+    expect(result.json.error).toMatch(/not cleared/);
+    expect(db.prepare('SELECT resolved_at FROM group_update_log WHERE id=?').get(id)).toEqual({resolved_at:null});
+    expect(db.prepare('SELECT count(*) n FROM group_corrections').get()).toEqual({n:0});
+    expect((await request('GET', '/api/review')).json.items).toHaveLength(1);
+  });
+
+  it('cannot use the legacy resolution endpoint to clear pending assisted proposals', async () => {
+    await request('POST','/api/preparation/enable',{});
+    await request('POST','/api/updates',{text:'Hold Dash Customer'});
+    await request('POST','/api/preparation/stage',{date:TODAY});
+    const id=(await request('GET','/api/review')).json.items[0].id;
+    const result=await request('POST',`/api/review/${id}/resolve`,{reason:'Attempted shortcut',evidenceRef:'fixture-source'});
+    expect(result.status).toBe(409);
+    expect(result.json.error).toMatch(/Prepare sheet/);
+    expect(db.prepare('SELECT status FROM delivery_proposals').get()).toEqual({status:'PENDING'});
+    expect(db.prepare('SELECT count(*) n FROM group_corrections').get()).toEqual({n:0});
+  });
+
+  it('shows blank legacy resolutions as pending and exposes usable resolution form fields', async () => {
+    insertGroupMessage(db,'fixture-staff','Unclear fixture update','2026-07-14T10:00:00Z');await processGroupMessages(db,TODAY);
+    db.prepare("UPDATE group_update_log SET resolved_at='' WHERE escalated=1").run();
+    expect((await request('GET','/api/review')).json.items).toHaveLength(1);
+    const page=String((await request('GET','/')).json);
+    expect(page).toContain('What resolved this update?');
+    expect(page).toContain('Checked source reference');
+    expect(page).toContain('maxlength="1000" required');
+    const script=page.match(/<script>([\s\S]*)<\/script>/)![1];
+    expect(()=>new Function(script)).not.toThrow();
   });
 
   it('answers chat through the provided chain and validates input', async () => {

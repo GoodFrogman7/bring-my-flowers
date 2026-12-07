@@ -149,13 +149,15 @@ Bouquet in simple Korean wrap
 Do not ask for payment`;
     const order = parseOneOffOrder(text, TODAY);
 
-    expect(order.missing).toEqual([]);
+    expect(order.missing).toEqual(expect.arrayContaining([
+      expect.stringContaining('order amount'), expect.stringContaining('payment/collection instruction')
+    ]));
     expect(order.phone).toBe('9892055569');
     expect(order.customerName).toBe('Saif Khan');
     expect(order.date).toBe(TODAY);
     expect(order.timeSlot).toBe('Immediately');
     expect(order.address).toContain('Emaar Enclave');
-    expect(order.paymentStatus).toBe('COMPLIMENTARY');
+    expect(order.paymentStatus).toBe('PENDING');
   });
 
   it('never treats a WhatsApp mention ID as a phone', () => {
@@ -166,7 +168,7 @@ Do not ask for payment`;
     insertGroupMessage(
       db,
       '919999999999',
-      'Send tomorrow morning by 10 positively to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies',
+      'Send tomorrow morning by 10 positively to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nAmount 700',
       '2026-07-06T10:00:00.000Z'
     );
     const result = await processGroupMessages(db, TODAY);
@@ -190,7 +192,7 @@ Do not ask for payment`;
     insertGroupMessage(
       db,
       'staff',
-      'Send today to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies',
+      'Send today to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nAmount 700',
       '2026-07-06T10:00:00.000Z'
     );
 
@@ -213,7 +215,7 @@ Do not ask for payment`;
     insertGroupMessage(
       db,
       'staff',
-      'Send today to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies',
+      'Send today to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nAmount 700',
       '2026-07-06T10:00:00.000Z'
     );
 

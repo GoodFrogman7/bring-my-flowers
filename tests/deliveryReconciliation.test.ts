@@ -194,7 +194,7 @@ describe('delivery reconciliation regressions', () => {
   });
   it('anchors tomorrow to the message date when the queue runs after midnight', async () => {
     const db = openDb(':memory:');
-    insertGroupMessage(db, 'staff', 'Send tomorrow to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies', '2026-10-13T16:00:00Z');
+    insertGroupMessage(db, 'staff', 'Send tomorrow to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nAmount 700', '2026-10-13T16:00:00Z');
     await processGroupMessages(db, '2026-10-14');
     expect(db.prepare('SELECT delivery_date FROM one_time_orders').get()).toEqual({ delivery_date: '2026-10-14' });
     db.close();
@@ -240,7 +240,7 @@ describe('delivery reconciliation regressions', () => {
 
   it('reviews quoted instructions spanning different IST dates', async () => {
     const db = openDb(':memory:');
-    insertGroupMessage(db, 'staff', 'Send tomorrow to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies', '2026-10-13T17:00:00Z', { externalMessageId: 'parent' });
+    insertGroupMessage(db, 'staff', 'Send tomorrow to Chandrima +919888877766\nH-9 Sector 10\n2 oriental lilies\nAmount 700', '2026-10-13T17:00:00Z', { externalMessageId: 'parent' });
     insertGroupMessage(db, 'staff', 'Before 10', '2026-10-13T20:00:00Z', { replyToExternalId: 'parent' });
     expect((await processGroupMessages(db, '2026-10-14')).escalated[0].reason).toContain('spans business dates');
     expect(db.prepare('SELECT count(*) n FROM one_time_orders').get()).toEqual({ n: 0 });

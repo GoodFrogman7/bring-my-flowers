@@ -224,6 +224,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     background: var(--paper); border-radius: 10px; padding: 12px 14px; font-size: 14px;
   }
   .review-item .meta { color: var(--muted); font-size: 12px; }
+  .review-item label { display: block; margin: 12px 0 5px; font-size: 13px; font-weight: 600; }
+  .review-item textarea, .review-item input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .review-item textarea { min-height: 75px; resize: vertical; }
+  .review-item .resolution-error { color: var(--warn); font-size: 13px; }
   .review-item .reason {
     background: #faf6f0; border: 1px solid rgba(184,149,106,0.2);
     border-radius: 10px; padding: 10px 14px; margin: 10px 0; font-size: 13px;
@@ -818,22 +822,43 @@ async function loadReview() {
   }
   el('review-list').innerHTML = data.items.map(item =>
     '<div class="review-item" id="review-' + item.id + '">' +
-      '<div class="meta">' + item.participant + ' · ' + (item.received_at || item.created_at) + ' · ' + (item.classification || '') + '</div>' +
-      '<div class="reason"><strong>Why:</strong> ' + (item.escalation_reason || 'Needs review').replace(/</g, '&lt;') +
-        '<br><strong>Action:</strong> ' + (item.suggestedAction || '').replace(/</g, '&lt;') + '</div>' +
-      '<pre>' + item.message_text.replace(/</g, '&lt;') + '</pre>' +
-      '<button class="action" data-review-id="' + item.id + '">Mark handled</button></div>'
+      '<div class="meta">' + reviewText(item.participant) + ' · ' + reviewText(item.received_at || item.created_at) + ' · ' + reviewText(item.classification) + '</div>' +
+      '<div class="reason"><strong>Why:</strong> ' + reviewText(item.escalation_reason || 'Needs review') +
+        '<br><strong>Action:</strong> ' + reviewText(item.suggestedAction) + '</div>' +
+      '<pre>' + reviewText(item.message_text) + '</pre>' +
+      '<form data-review-id="' + item.id + '">' +
+        '<label for="review-reason-' + item.id + '">What resolved this update?</label>' +
+        '<textarea id="review-reason-' + item.id + '" maxlength="1000" required placeholder="Describe what was checked and the decision made"></textarea>' +
+        '<label for="review-source-' + item.id + '">Checked source reference</label>' +
+        '<input id="review-source-' + item.id + '" maxlength="1000" required value="' + reviewText(item.external_message_id || ('Message #' + item.message_id)) + '" placeholder="Message ID, workbook version, or other evidence reference">' +
+        '<p class="meta">Saving a resolution records your decision. It does not change an order, delivery or payment.</p>' +
+        '<p class="resolution-error" id="review-error-' + item.id + '" role="alert"></p>' +
+        '<button class="action" type="submit">Save resolution</button></form></div>'
   ).join('');
-  el('review-list').querySelectorAll('[data-review-id]').forEach(btn => {
-    btn.onclick = () => resolveReview(Number(btn.dataset.reviewId));
+  el('review-list').querySelectorAll('[data-review-id]').forEach(form => {
+    form.onsubmit = event => { event.preventDefault(); resolveReview(Number(form.dataset.reviewId)); };
   });
 }
+function reviewText(value) {
+  return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 async function resolveReview(id) {
-  await getJson('/api/review/' + id + '/resolve', { method: 'POST' });
   const node = el('review-' + id);
-  if (node) node.remove();
-  loadOverview();
-  if (!document.querySelector('.review-item')) loadReview();
+  if (!node) return;
+  const button = node.querySelector('button');
+  const error = el('review-error-' + id);
+  error.textContent = '';
+  button.disabled = true;
+  try {
+    const result = await getJson('/api/review/' + id + '/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: el('review-reason-' + id).value, evidenceRef: el('review-source-' + id).value }) });
+    if (!result.resolved && !result.alreadyResolved) throw new Error('The review item was not resolved.');
+    node.remove();
+    toast('Resolution saved');
+    loadOverview();
+    if (!document.querySelector('.review-item')) loadReview();
+  } catch (e) { error.textContent = e.message || 'Could not save the resolution.'; }
+  finally { button.disabled = false; }
 }
 
 const recentQuestions = [];

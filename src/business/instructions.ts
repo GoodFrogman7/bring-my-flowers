@@ -55,6 +55,20 @@ function parseWeeks(text: string): number | null {
   return null;
 }
 
+/** Review guard shared by legacy intake and assisted decisions. It recognizes
+ * constraints the simple actions cannot represent; it never resolves dates. */
+export function hasScheduleDateQualifier(text: string, verb: string): boolean {
+  const details = verb === 'hold'
+    ? text.replace(/\b(?:till|until)\s+(?:further notice|further update|i (?:say|tell you))\b/gi, '')
+    : text;
+  return /\b(?:till|until|through|from|starting|between|before|after|by|on|upto|up to)(?=\b|\d)/i.test(details)
+    || /\b(?:today|tomorrow|tonight|yesterday|aaj|kal|parso|later|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|weekend)\b/i.test(details)
+    || /\b(?:this|next|coming|following|last)\s+(?:week|month|year|delivery)\b/i.test(details)
+    || /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an|ek)\s*[- ]?\s*(?:days?|weeks?|months?|years?|din|hafta|hafte)\b/i.test(details)
+    || /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{2,4})?)\b/.test(details)
+    || /\b(?:\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b/i.test(details);
+}
+
 /** Natural delivery date → YYYY-MM-DD relative to `today`; null if none. */
 export function parseTargetDate(text: string, today: string): string | null {
   if (/\b(today|aaj|immediately|asap|right away)\b/.test(text)) return today;

@@ -8,7 +8,7 @@ import { applyInstruction, CustomerRecord } from './actions';
 import { parseFollowUpList, exactFollowUpCustomers, deliveryFollowUps, requiresDispatchReview } from './deliveryFollowUps';
 import { loadFlowers } from './assignment';
 import { dueRows, writeDelSheetDetailed } from './delSheet';
-import { Instruction } from './instructions';
+import { Instruction, hasScheduleDateQualifier } from './instructions';
 
 export function validDate(value: unknown): string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000') ||
@@ -75,12 +75,40 @@ export interface ProposalDecision {
   decision: 'APPLY' | 'IGNORE'; customerId?: string; action?: string;
   effectiveDate?: string; weeks?: number; note?: string; reason?: string;
 }
+
+function unrepresentedScheduleDates(text: string): boolean {
+  const statementNeedsReview = (statement: string): boolean => {
+    const verb = statement.match(/\b(hold|hdtnp|skip|resume|restart|start|no delivery|do not send|don'?t send)\b/i)?.[1].toLowerCase();
+    if (!verb) return false;
+    const skip = statement.trim().match(/^skip\s+(one|two|three|four|[1-9])\s+weeks?\s+for\s+([\p{L} .'’-]+)$/iu);
+    return hasScheduleDateQualifier(skip ? skip[2] : statement, verb === 'hdtnp' ? 'hold' : verb);
+  };
+  const list = parseFollowUpList(text);
+  // Preserve list section scope: "Today timing" for another customer is not a
+  // finite constraint on every HDTNP entry. Each entry retains its own heading.
+  if (list.length) {
+    const lines = text.split(/\r?\n/);
+    if (list.some(entry => statementNeedsReview(`${entry.section}: ${entry.instruction}`)) || lines.some(statementNeedsReview)) return true;
+    const hasScheduleList = list.some(entry => /\b(?:hdtnp|hold|skip|resume)\b/i.test(`${entry.section}: ${entry.instruction}`));
+    const consumed = new Set(list.flatMap(entry => [entry.lineNumber, entry.sectionLineNumber]));
+    // A detached date after a paragraph break still constrains the message.
+    // It must not become a separate NOTE that releases an undated hold.
+    // Payment-before-handover headings already have their own mandatory
+    // dispatch review; "before" there is not a date for the preceding hold list.
+    return hasScheduleList && lines.some((line, index) => !consumed.has(index)
+      && !requiresDispatchReview(line) && hasScheduleDateQualifier(line, 'hold'));
+  }
+  return statementNeedsReview(text);
+}
+
 export function decideProposal(db: BusinessDb, id: number, input: ProposalDecision, today: string): void {
   validDate(today);
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid proposal');
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose Confirm or Ignore');
   db.transaction(() => {
-    const proposal = db.prepare('SELECT * FROM delivery_proposals WHERE id=?').get(id) as any;
+    const proposal = db.prepare(`SELECT p.*,m.message_text AS original_message_text,
+      (SELECT message_text FROM group_messages parent WHERE m.reply_to_external_id<>'' AND parent.external_message_id=m.reply_to_external_id LIMIT 1) AS quoted_text
+      FROM delivery_proposals p JOIN group_messages m ON m.id=p.message_id WHERE p.id=?`).get(id) as any;
     if (!proposal || proposal.status !== 'PENDING') throw new Error('This item has already been handled or no longer exists. Refresh the page.');
     if (!['APPLY','IGNORE'].includes(input.decision)) throw new Error('Choose Confirm or Ignore');
     const reason = String(input.reason ?? '').trim();
@@ -93,6 +121,12 @@ export function decideProposal(db: BusinessDb, id: number, input: ProposalDecisi
     let before: unknown = null;
     let result: unknown = null;
     if (input.decision === 'APPLY') {
+      // Editing the proposed action/note must not erase a date or interval in
+      // the original message, its quoted instruction, or a proposal from an older build.
+      if ([proposal.source_text, proposal.original_message_text, proposal.quoted_text, note]
+        .some(source => typeof source === 'string' && unrepresentedScheduleDates(source))) {
+        throw new Error('This dated or finite schedule instruction cannot be represented by these confirmation actions. Keep it pending until the start, end and effective dates are resolved separately, then Ignore with an audited reason describing that resolution.');
+      }
       const customer = db.prepare('SELECT * FROM customers WHERE id=?').get(customerId) as CustomerRecord | undefined;
       if (!customer) throw new Error('Select a customer');
       if (!['HOLD','RESUME','SKIP','RESCHEDULE','NOTE'].includes(action)) throw new Error('Choose a supported action; incomplete orders must be handled separately');

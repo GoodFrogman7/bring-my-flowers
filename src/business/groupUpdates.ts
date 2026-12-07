@@ -1,5 +1,5 @@
 import { BusinessDb } from './db';
-import { Instruction, isNewOrder, parseTargetDate } from './instructions';
+import { Instruction, isNewOrder, parseTargetDate, hasScheduleDateQualifier } from './instructions';
 import { applyInstruction, currentSubscription, CustomerRecord, effectiveDate, upcomingDeliveries } from './actions';
 import { addDays, todayIST } from './dates';
 import { planNextCycle } from './renewal';
@@ -9,6 +9,7 @@ import { OllamaClient } from '../llm/ollama';
 import logger from '../utils/logger';
 import { parseFollowUpList } from './deliveryFollowUps';
 import { assistedReviewEnabled, stageDeliveryProposals } from './preparation';
+import { extractOrderAmount } from './orderAmount';
 
 /**
  * Ingestion for the staff-only "Updates" WhatsApp group. Messages there are
@@ -126,24 +127,11 @@ function extractTimeSlot(text: string): string {
   return '';
 }
 
-const AMOUNT_PATTERNS = [
-  /\bamount\s*[:\-]?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
-  /\b(?:paytm|gpay|google\s*pay|phonepe|upi)\s+(?:done|paid|sent)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\b/i,
-  /\b(?:bouquet|basket|arrangement)\s*(?:of|for)?\s*(?:rs\.?|₹)?\s*(\d{2,6})\s*\/?-\b/i
-];
-
-function extractAmount(text: string): number {
-  for (const pattern of AMOUNT_PATTERNS) {
-    const match = text.match(pattern);
-    if (match) return Number(match[1]);
-  }
-  return 0;
-}
-
 type OneOffPaymentStatus = 'COMPLETED' | 'PENDING' | 'COMPLIMENTARY';
 
 function extractPaymentStatus(text: string): OneOffPaymentStatus {
-  if (/\b(?:do not ask for payment|complimentary|no payment)\b/i.test(text)) return 'COMPLIMENTARY';
+  if (/\b(?:complimentary|free of charge)\b/i.test(text) &&
+      !/\b(?:not|never|isn't)\s+(?:complimentary|free)\b/i.test(text)) return 'COMPLIMENTARY';
   if (/\b(?:paytm|gpay|google\s*pay|phonepe|upi)\b[\s\S]{0,25}\b(?:done|paid|sent|transferred)\b/i.test(text) ||
       /\b(?:done|paid|sent|transferred)\b[\s\S]{0,25}\b(?:paytm|gpay|google\s*pay|phonepe|upi)\b/i.test(text)) {
     return 'COMPLETED';
@@ -194,7 +182,7 @@ export interface ParsedOneOffOrder {
   zone: string;
   date: string;
   timeSlot: string;
-  amount: number;
+  amount: number | null;
   description: string;
   paymentStatus: OneOffPaymentStatus;
   missing: string[];
@@ -206,12 +194,21 @@ export function parseOneOffOrder(text: string, today: string): ParsedOneOffOrder
   const phone = extractPhone(text) ?? '';
   const address = extractAddress(text);
   const date = parseTargetDate(text.toLowerCase(), today) ?? '';
+  const price = extractOrderAmount(text);
+  const paymentStatus = extractPaymentStatus(text);
+  // Preserve the existing explicit complimentary workflow. An absent price on
+  // a payable order is unknown, never an automatically inferred zero.
+  const amount = price.status === 'missing' && paymentStatus === 'COMPLIMENTARY' ? 0 : price.value;
   const missing: string[] = [];
   if (!customerName) missing.push('recipient name');
   if (!phone) missing.push('recipient phone');
   if (!address || address.length < 12 || !/\d/.test(address)) missing.push('delivery address');
   if (!date) missing.push('delivery date');
   if (!hasProductDetails(text)) missing.push('product details');
+  if (amount === null) missing.push(`order amount (${price.status}; confirm the intended price)`);
+  if (paymentStatus !== 'COMPLIMENTARY' && /\b(?:do not ask for payment|no payment)\b/i.test(text)) {
+    missing.push('payment/collection instruction (confirm whether paid, complimentary or conditional)');
+  }
   return {
     customerName,
     phone,
@@ -219,9 +216,9 @@ export function parseOneOffOrder(text: string, today: string): ParsedOneOffOrder
     zone: '',
     date,
     timeSlot: extractTimeSlot(text),
-    amount: extractAmount(text),
+    amount,
     description: text.trim(),
-    paymentStatus: extractPaymentStatus(text),
+    paymentStatus,
     missing
   };
 }
@@ -272,7 +269,7 @@ interface ClassifyOutcome {
 
 type ProposedMutation =
   | { kind: 'NONE' }
-  | { kind: 'CREATE_ORDER'; id: string; order: ParsedOneOffOrder }
+  | { kind: 'CREATE_ORDER'; id: string; order: ParsedOneOffOrder & { amount: number } }
   | { kind: 'APPLY_INSTRUCTION'; customer: CustomerRecord; instruction: GroupInstruction }
   | { kind: 'APPEND_NOTE'; customer: CustomerRecord; note: string };
 
@@ -329,21 +326,6 @@ function uniqueCustomerProposal(
   return build(candidates[0]);
 }
 
-/** The legacy verb actions cannot represent date ranges or deferred starts.
- * Recognize those constraints before a name match can discard the remainder.
- * This is a review guard, not a date parser: never infer a year or an end date. */
-function hasScheduleDateQualifier(text: string, verb: string): boolean {
-  const details = verb === 'hold'
-    ? text.replace(/\b(?:till|until)\s+(?:further notice|further update|i (?:say|tell you))\b/gi, '')
-    : text;
-  return /\b(?:till|until|through|from|starting|between|before|after|by|on|upto|up to)\b/i.test(details)
-    || /\b(?:today|tomorrow|tonight|yesterday|aaj|kal|parso|later|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|weekend)\b/i.test(details)
-    || /\b(?:this|next|coming|following|last)\s+(?:week|month|year|delivery)\b/i.test(details)
-    || /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an|ek)\s*[- ]?\s*(?:days?|weeks?|months?|years?|din|hafta|hafte)\b/i.test(details)
-    || /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{2,4})?)\b/.test(details)
-    || /\b(?:\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b/i.test(details);
-}
-
 async function classifyMessage(
   db: BusinessDb,
   text: string,
@@ -370,7 +352,7 @@ async function classifyMessage(
 
   if (looksLikeOneOffOrder(text)) {
     const order = parseOneOffOrder(text, today);
-    if (order.missing.length > 0) {
+    if (order.missing.length > 0 || order.amount === null) {
       return unclear(`Incomplete order — missing ${order.missing.join(', ')}`);
     }
     const id = generateOneOffOrderId();
@@ -379,7 +361,7 @@ async function classifyMessage(
       matchedCustomerId: null,
       matchedOrderId: id,
       escalated: false,
-      mutation: { kind: 'CREATE_ORDER', id, order }
+      mutation: { kind: 'CREATE_ORDER', id, order: { ...order, amount: order.amount } }
     };
   }
 

@@ -5,7 +5,7 @@
 Development checkout: `C:\bring_my_flowers_local_ai`, branch `codex/business-local-ai`.
 The original `C:\bring_my_flowers` checkout, its business database, and its unsaved assisted-review changes remain in place.
 
-The requested owner-agent branch at `2fb1b9805757d160d37913b3bfb6af107c917d7d` is **recovered exactly**. The uploaded ZIP matched its expected size and SHA-256; its Git bundle passed verification. All three commits are preserved on `codex/local-owner-agent`, and `codex/business-local-ai` builds directly on that tip. No GitHub push was performed.
+The requested owner-agent branch at `2fb1b9805757d160d37913b3bfb6af107c917d7d` is **recovered exactly**. The uploaded ZIP matched its expected size and SHA-256; its Git bundle passed verification. All three commits are preserved on `codex/local-owner-agent`, and `codex/business-local-ai` builds directly on that tip. Tested follow-up changes are maintained on the corresponding GitHub branch; private records remain excluded.
 
 Implemented components:
 

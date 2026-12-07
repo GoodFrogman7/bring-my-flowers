@@ -18,6 +18,70 @@ function seed(){const db=openDb(':memory:');databases.push(db);db.exec(`
  INSERT INTO deliveries(cycle_id,planned_date) VALUES (1,'2026-10-15'),(2,'2026-10-15');
 `);enableAssistedReview(db);return db;}
 afterEach(()=>{for(const db of databases.splice(0))db.close();});
+describe('temporal source review',()=>{
+ function temporalDb(){const db=seed();db.prepare("UPDATE customers SET name='Maya Fixture' WHERE id='1'").run();return db;}
+ it.each(['NOTE','HOLD','RESUME','SKIP','RESCHEDULE'])('cannot erase a finite source constraint with %s',action=>{
+  const db=temporalDb();
+  const message='Hold Maya Fixture till 21 Nov';
+  insertGroupMessage(db,'fixture-staff',message,'2026-10-14T10:00:00Z');stageDeliveryProposals(db,'2026-10-14');
+  const proposal=preparationSnapshot(db,'2026-10-14').proposals[0];
+  const before={subscriptions:db.prepare('SELECT * FROM subscriptions').all(),deliveries:db.prepare('SELECT * FROM deliveries').all(),cycles:db.prepare('SELECT * FROM cycles').all()};
+  expect(()=>decideProposal(db,proposal.id,{decision:'APPLY',customerId:'1',action,effectiveDate:'2026-10-14',weeks:1,note:'Deliver as usual',reason:'Fixture review'},'2026-10-14'))
+   .toThrow(/dated or finite.*cannot be represented/i);
+  expect(db.prepare('SELECT status,source_text FROM delivery_proposals').get()).toEqual({status:'PENDING',source_text:message});
+  expect(db.prepare('SELECT * FROM subscriptions').all()).toEqual(before.subscriptions);
+  expect(db.prepare('SELECT * FROM deliveries').all()).toEqual(before.deliveries);
+  expect(db.prepare('SELECT * FROM cycles').all()).toEqual(before.cycles);
+  expect(db.prepare('SELECT count(*) n FROM delivery_notes').get()).toEqual({n:0});
+  expect(db.prepare('SELECT count(*) n FROM group_corrections').get()).toEqual({n:0});
+  const draft=preparationSnapshot(db,'2026-10-15');expect(()=>finalizeSheet(db,draft.date,draft.token)).toThrow(/pending/);
+ });
+ it.each(['Hold Maya Fixture tomorrow','Resume Maya Fixture from 22 Nov','Maya Fixture — do not send from 22 Dec to 5 Jan',
+  'Hold Maya Fixture\nStart from December','HDTNP\nMaya Fixture - till 21 Nov'])('preserves dated constraints in their source context: %s',message=>{
+  const db=temporalDb();insertGroupMessage(db,'fixture-staff',message,'2026-10-14T10:00:00Z');stageDeliveryProposals(db,'2026-10-14');
+  const proposal=preparationSnapshot(db,'2026-10-14').proposals[0];
+  expect(()=>decideProposal(db,proposal.id,{decision:'APPLY',customerId:'1',action:'HOLD',effectiveDate:'2026-10-14',reason:'Fixture review'},'2026-10-14'))
+   .toThrow(/dated or finite.*cannot be represented/i);
+  expect(db.prepare("SELECT status FROM subscriptions WHERE id=1").get()).toEqual({status:'ACTIVE'});
+ });
+ it('retains finite quoted context and permits only an explicit audited Ignore resolution',()=>{
+  const db=temporalDb();
+  const parent=insertGroupMessage(db,'fixture-staff','Hold Maya Fixture till 21 Nov','2026-10-13T10:00:00Z',{externalMessageId:'finite-parent'});
+  db.prepare('UPDATE group_messages SET processed_at=? WHERE id=?').run('2026-10-13T11:00:00Z',parent);
+  insertGroupMessage(db,'fixture-staff','Please update','2026-10-14T10:00:00Z',{externalMessageId:'finite-reply',replyToExternalId:'finite-parent'});
+  stageDeliveryProposals(db,'2026-10-14');const proposal=preparationSnapshot(db,'2026-10-14').proposals[0];
+  expect(()=>decideProposal(db,proposal.id,{decision:'APPLY',action:'NOTE',customerId:'1',note:'Done',reason:'Fixture review'},'2026-10-14')).toThrow(/dated or finite/i);
+  expect(()=>decideProposal(db,proposal.id,{decision:'IGNORE',reason:''},'2026-10-14')).toThrow(/reason/);
+  decideProposal(db,proposal.id,{decision:'IGNORE',reason:'Synthetic case resolved separately; dated instruction retained for audit'},'2026-10-14');
+  expect(db.prepare('SELECT status FROM delivery_proposals').get()).toEqual({status:'IGNORED'});
+  expect(db.prepare('SELECT count(*) n FROM group_corrections').get()).toEqual({n:1});
+  expect(db.prepare('SELECT message_text FROM group_messages ORDER BY id').all()).toEqual([{message_text:'Hold Maya Fixture till 21 Nov'},{message_text:'Please update'}]);
+  expect(db.prepare("SELECT status FROM subscriptions WHERE id=1").get()).toEqual({status:'ACTIVE'});
+ });
+ it('preserves supported skips and keeps unrelated timing sections from blocking an ordinary hold',()=>{
+  const db=temporalDb();
+  insertGroupMessage(db,'fixture-staff','Skip two weeks for Maya Fixture','2026-10-14T10:00:00Z');stageDeliveryProposals(db,'2026-10-14');
+  const skip=preparationSnapshot(db,'2026-10-14').proposals[0];
+  decideProposal(db,skip.id,{decision:'APPLY',reason:'Confirmed two-week skip'},'2026-10-14');
+  expect(db.prepare('SELECT changed_date FROM deliveries WHERE cycle_id=1').get()).toEqual({changed_date:'2026-10-29'});
+  insertGroupMessage(db,'fixture-staff','HDTNP\nMaya Fixture\nToday timing\nOther Fixture - before noon','2026-10-14T11:00:00Z');stageDeliveryProposals(db,'2026-10-14');
+  const hold=preparationSnapshot(db,'2026-10-14').proposals.find(p=>p.status==='PENDING'&&p.customer_id==='1');
+  decideProposal(db,hold.id,{decision:'APPLY',reason:'Confirmed ordinary HDTNP hold'},'2026-10-14');
+  expect(db.prepare("SELECT status FROM subscriptions WHERE id=1").get()).toEqual({status:'HOLD'});
+ });
+ it('keeps a detached compact end date attached to the whole hold list',()=>{
+  const db=temporalDb();
+  insertGroupMessage(db,'fixture-staff','HDTNP\nMaya Fixture\n\n\nTill21Dec','2026-10-14T10:00:00Z');stageDeliveryProposals(db,'2026-10-14');
+  const proposals=preparationSnapshot(db,'2026-10-14').proposals;expect(proposals).toHaveLength(2);
+  for(const [index,proposal] of proposals.entries()) {
+   expect(()=>decideProposal(db,proposal.id,{decision:'APPLY',customerId:'1',action:index?'NOTE':'HOLD',note:'Till21Dec',reason:'Fixture review'},'2026-10-14'))
+    .toThrow(/dated or finite/i);
+  }
+  expect(db.prepare("SELECT status FROM subscriptions WHERE id=1").get()).toEqual({status:'ACTIVE'});
+  expect(db.prepare('SELECT status FROM delivery_proposals').all()).toEqual([{status:'PENDING'},{status:'PENDING'}]);
+  const draft=preparationSnapshot(db,'2026-10-15');expect(()=>finalizeSheet(db,draft.date,draft.token)).toThrow(/pending/);
+ });
+});
 describe('assisted delivery preparation',()=>{
  it('blocks finalization on unresolved legacy escalations and invalidates the draft when they are reviewed',()=>{
   const db=seed();
