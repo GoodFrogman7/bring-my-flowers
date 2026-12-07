@@ -185,6 +185,29 @@ CREATE TABLE IF NOT EXISTS group_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_group_messages_unprocessed ON group_messages(processed_at);
 
+-- Metadata-only intake for WhatsApp documents. Media bytes, URLs and encryption
+-- keys are deliberately excluded. Incoming rows have unresolved review items;
+-- own posted documents are provenance only and have no group_messages row.
+CREATE TABLE IF NOT EXISTS group_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id INTEGER UNIQUE REFERENCES group_messages(id),
+  group_jid TEXT NOT NULL,
+  document_key TEXT NOT NULL,
+  external_message_id TEXT NOT NULL DEFAULT '',
+  participant TEXT NOT NULL DEFAULT '',
+  from_me INTEGER NOT NULL DEFAULT 0 CHECK(from_me IN (0,1)),
+  received_at TEXT NOT NULL,
+  timestamp_source TEXT NOT NULL,
+  reply_to_external_id TEXT NOT NULL DEFAULT '',
+  filename TEXT NOT NULL DEFAULT '',
+  mimetype TEXT NOT NULL DEFAULT '',
+  declared_size_bytes TEXT NOT NULL DEFAULT '',
+  declared_sha256 TEXT NOT NULL DEFAULT '',
+  caption TEXT NOT NULL DEFAULT '',
+  captured_at TEXT NOT NULL,
+  UNIQUE(group_jid,document_key)
+);
+
 -- Append-only audit trail of automated actions, so a week of them can be reviewed for misfires.
 CREATE TABLE IF NOT EXISTS group_update_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

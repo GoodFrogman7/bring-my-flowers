@@ -21,6 +21,33 @@ interface IncomingGroupMessageMetadata {
   receivedAt: string;
 }
 
+/** Metadata only. Media URLs/keys and document bytes never enter business intake. */
+export interface IncomingGroupDocument {
+  groupJid: string;
+  externalMessageId: string;
+  participant: string;
+  fromMe: boolean;
+  receivedAt: string;
+  timestampSource: 'message_timestamp' | 'capture_time_fallback';
+  replyToExternalId: string;
+  filename: string;
+  mimetype: string;
+  declaredSizeBytes: string;
+  declaredSha256: string;
+  caption: string;
+}
+
+function documentContent(message: proto.IMessage | null | undefined): proto.Message.IDocumentMessage | null {
+  // Baileys wraps captioned/ephemeral documents. Bound traversal for malformed input.
+  for (let depth = 0; message && depth < 8; depth++) {
+    if (message.documentMessage) return message.documentMessage;
+    message = message.documentWithCaptionMessage?.message ?? message.ephemeralMessage?.message
+      ?? message.viewOnceMessage?.message ?? message.viewOnceMessageV2?.message
+      ?? message.viewOnceMessageV2Extension?.message;
+  }
+  return null;
+}
+
 export interface WhatsAppHealth {
   connected: boolean;
   linked: boolean;
@@ -71,6 +98,7 @@ export class WhatsAppBot implements MessageSender {
     message: string,
     metadata: IncomingGroupMessageMetadata
   ) => Promise<void>) | null = null;
+  private groupDocumentHandler: ((document: IncomingGroupDocument) => Promise<void>) | null = null;
   private connected = false;
   private readonly updatesGroupJid?: string;
   private pairingRequested = false;
@@ -346,7 +374,37 @@ export class WhatsAppBot implements MessageSender {
         return;
       }
 
-      if (msg.key.fromMe || jid === 'status@broadcast') return;
+      if (jid === 'status@broadcast') return;
+
+      if (this.updatesGroupJid && jid === this.updatesGroupJid) {
+        const document = documentContent(msg.message);
+        if (document) {
+          // Keep own posted documents too: their message IDs identify bot plan versions.
+          // No caption is handed to the text/action parser and nothing is downloaded.
+          if (!this.groupDocumentHandler) return;
+          const seconds = Number(msg.messageTimestamp?.toString() ?? '0');
+          const sourceTime = new Date(seconds * 1000);
+          const sourceTimestampValid = seconds > 0 && Number.isFinite(sourceTime.getTime());
+          const length = document.fileLength?.toString() ?? '';
+          await this.groupDocumentHandler({
+            groupJid: jid,
+            externalMessageId: msg.key.id ?? '',
+            participant: msg.key.participant ?? msg.participant ?? '',
+            fromMe: msg.key.fromMe === true,
+            receivedAt: sourceTimestampValid ? sourceTime.toISOString() : new Date().toISOString(),
+            timestampSource: sourceTimestampValid ? 'message_timestamp' : 'capture_time_fallback',
+            replyToExternalId: document.contextInfo?.stanzaId ?? '',
+            filename: document.fileName ?? document.title ?? '',
+            mimetype: document.mimetype ?? '',
+            declaredSizeBytes: /^\d+$/.test(length) ? length : '',
+            declaredSha256: document.fileSha256?.length === 32 ? Buffer.from(document.fileSha256).toString('hex') : '',
+            caption: document.caption ?? ''
+          });
+          return;
+        }
+      }
+
+      if (msg.key.fromMe) return;
 
       const text = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
 
@@ -368,7 +426,7 @@ export class WhatsAppBot implements MessageSender {
       logger.info({ from: phoneNumber, message: text }, 'Message received');
       await this.messageHandler(phoneNumber, text);
     } catch (error) {
-      logger.error({ error, msg }, 'Error handling incoming message');
+      logger.error({ error, messageId: msg.key.id, groupJid: msg.key.remoteJid }, 'Error handling incoming message');
     }
   }
 
@@ -382,6 +440,10 @@ export class WhatsAppBot implements MessageSender {
     metadata: IncomingGroupMessageMetadata
   ) => Promise<void>): void {
     this.groupMessageHandler = handler;
+  }
+
+  onGroupDocument(handler: (document: IncomingGroupDocument) => Promise<void>): void {
+    this.groupDocumentHandler = handler;
   }
 
   async sendMessage(to: string, message: string): Promise<boolean> {

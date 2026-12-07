@@ -24,6 +24,7 @@ import { openDb } from './business/db';
 import { BusinessMessageHandler } from './business/businessHandler';
 import { GroupAssistant } from './business/groupAssistant';
 import { insertGroupMessage } from './business/groupUpdates';
+import { retainGroupDocument } from './business/groupDocuments';
 import { GroupUpdatesScheduler, ownerSheetDmEnabled } from './scheduler/groupUpdates';
 import { createOwnerQa } from './business/ownerQa';
 import { startDashboard } from './dashboard/dashboard';
@@ -224,6 +225,7 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
       linkedBot.onGroupMessage((participant, message, metadata) =>
         groupAssistant.handle(participant, message, metadata)
       );
+      linkedBot.onGroupDocument(async document => { retainGroupDocument(db, document); });
       groupScheduler = startGroupScheduler(linkedBot, updatesGroupJid);
       logger.info({ updatesGroupJid }, 'Updates group ingestion active');
     } else {

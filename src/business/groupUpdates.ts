@@ -329,6 +329,21 @@ function uniqueCustomerProposal(
   return build(candidates[0]);
 }
 
+/** The legacy verb actions cannot represent date ranges or deferred starts.
+ * Recognize those constraints before a name match can discard the remainder.
+ * This is a review guard, not a date parser: never infer a year or an end date. */
+function hasScheduleDateQualifier(text: string, verb: string): boolean {
+  const details = verb === 'hold'
+    ? text.replace(/\b(?:till|until)\s+(?:further notice|further update|i (?:say|tell you))\b/gi, '')
+    : text;
+  return /\b(?:till|until|through|from|starting|between|before|after|by|on|upto|up to)\b/i.test(details)
+    || /\b(?:today|tomorrow|tonight|yesterday|aaj|kal|parso|later|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|weekend)\b/i.test(details)
+    || /\b(?:this|next|coming|following|last)\s+(?:week|month|year|delivery)\b/i.test(details)
+    || /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an|ek)\s*[- ]?\s*(?:days?|weeks?|months?|years?|din|hafta|hafte)\b/i.test(details)
+    || /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{2,4})?)\b/.test(details)
+    || /\b(?:\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b/i.test(details);
+}
+
 async function classifyMessage(
   db: BusinessDb,
   text: string,
@@ -339,6 +354,12 @@ async function classifyMessage(
     return unclear('Staff follow-up list requires human review. HDTNP means hold did not pay; confirm each customer and effective date in Prepare sheet before applying a hold.');
   }
   const skip = text.trim().match(/^skip\s+(one|two|three|four|[1-9])\s+weeks?\s+for\s+([\p{L} .'’-]+)$/iu);
+  const scheduleVerb = text.trim().match(/^(hold|skip|resume)\b/i)?.[1].toLowerCase();
+  // The exact supported skip form represents its duration. Any extra temporal
+  // qualifier, including one accidentally swallowed as part of the name, does not.
+  if (scheduleVerb && hasScheduleDateQualifier(skip ? skip[2] : text, scheduleVerb)) {
+    return unclear(`Dated or finite ${scheduleVerb} requires manual confirmation of the start, end, effective date and duration; no schedule change is proposed. Message business date: ${today}. Preserve and review the full original instruction`);
+  }
   if (skip) {
     const weeks = ({ one: 1, two: 2, three: 3, four: 4 } as Record<string, number>)[skip[1].toLowerCase()] ?? Number(skip[1]);
     return uniqueCustomerProposal(db, skip[2].trim(), customer => proposeInstruction(customer, { type: 'SKIP', weeks }));

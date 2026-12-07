@@ -38,3 +38,9 @@ Browser `displayedText` can mix the current message, quoted messages, sender lab
 5. Resolve discrepancies through the existing review workflow with supporting sources. This report does not make any record eligible for automatic staging; a separate, reviewed ingestion path must establish message/quote boundaries, dates, identity, and instruction intent first.
 
 Run `node node_modules/vitest/vitest.mjs run tests/whatsappEvidence.test.ts --maxWorkers=1` for synthetic validation, duplicate-ID, quote, date, and DST regressions. No private conversation content is included in those fixtures.
+
+## Documents received by the linked bot
+
+The business-mode Baileys path retains document metadata from the configured Updates group in `group_documents`. Incoming documents appear as unresolved items in the existing review queue and block sheet finalization until reviewed. The original filename, caption, message/reply IDs, sender, timestamp provenance and declared hash/size are retained. Retries with the same group and message ID reuse the first record. An unidentified notification is retained separately and labeled as such.
+
+This is notification capture, not document import: media URLs, encryption keys and file bytes are not stored, captions do not enter action parsing, and filenames do not establish approval or delivery dates. Obtain the file, verify its contents and author/revision, and record the review outcome before resolving its item. Own posted documents retain provenance only to avoid a loop when the bot sends a sheet; a staff revision posted from that same account still requires a separate review. This does not backfill missed attachments or connect the isolated dashboard preview to WhatsApp.
