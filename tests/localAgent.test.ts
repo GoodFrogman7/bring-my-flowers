@@ -25,6 +25,74 @@ function scripted(raw: unknown) {
 }
 
 describe('owner local agent', () => {
+  it.each(['Hold Riya Example', 'Please hold Riya Example', 'Skip one week for Riya Example'])
+    ('routes explicit staff instructions to a read-only preview without inference: %s', async question => {
+      const model = scripted(lookup('get_shop_policy', { topic: 'holds' }));
+      db.pragma('query_only = ON');
+      const before = db.prepare('SELECT total_changes() writes').get();
+      const result = await answerLocalQuestion(model, { db, today }, question);
+      expect(result.mode).toBe('preview');
+      expect(result.draft).toBe(question);
+      expect(model.plan).not.toHaveBeenCalled();
+      expect(db.prepare('SELECT total_changes() writes').get()).toEqual(before);
+      expect(db.prepare('SELECT status FROM subscriptions').pluck().get()).toBe('ACTIVE');
+    });
+
+  it('keeps a hold policy question on the lookup path', async () => {
+    const model = scripted(lookup('get_shop_policy', { topic: 'holds' }));
+    const answer = await answerLocalQuestion(model, { db, today }, 'Hold policy');
+    expect(answer.sources).toContain('Shop handbook · Holds');
+    expect(answer.draft).toBeUndefined();
+    expect(model.plan).toHaveBeenCalledOnce();
+  });
+
+  it.each(['How many were actually delivered yesterday?', 'How many deliveries have we completed yesterday?', 'Did we deliver yesterday?', 'Kal kitni deliveries hui thi?'])
+    ('uses deterministic completion evidence without model inference: %s', async question => {
+      db.exec(`INSERT INTO deliveries(cycle_id,planned_date,status) VALUES
+        (1,'2026-07-13','PLANNED'),(1,'2026-07-13','PLANNED'),(1,'2026-07-13','DELIVERED');
+        INSERT INTO delivery_log(customer_id,date,source) VALUES ('101','2026-07-13','blank.xlsx#13-07-26');`);
+      const model = scripted(lookup('get_deliveries'));
+      const result = await answerLocalQuestion(model, { db, today }, question);
+      expect(model.plan).not.toHaveBeenCalled();
+      expect(result.mode).toBe('local-evidence');
+      expect(result.answer).toContain('PLANNED status: 2');
+      expect(result.answer).toContain('Recorded DELIVERED status: 1');
+      expect(result.answer).toContain('Raw feedback rows: 1; blank outcome rows: 1');
+      expect(result.answer).toContain('Verified completed deliveries: unknown');
+      expect(result.sources).toContain('Delivery evidence · 2026-07-13');
+      expect(result.sources).toContain('deliveries:3');
+    });
+
+  it.each(['How many were delivered?', 'Actually delivered on 2026-02-30?', 'Pooja final sheet on 7 July?',
+    'Delivered on 2026-07-13 and 2026-07-14?', 'Kal kitni delivered?'])
+    ('asks for an unambiguous real date without inference or a today fallback: %s', async question => {
+      const model = scripted(lookup('get_deliveries', { date: 'today' }));
+      const result = await answerLocalQuestion(model, { db, today }, question);
+      expect(model.plan).not.toHaveBeenCalled();
+      expect(result.sources).toBeUndefined();
+      expect(result.answer).toMatch(/YYYY-MM-DD/);
+      expect(result.answer).not.toContain('Recorded DELIVERED status:');
+    });
+
+  it('keeps final-sheet absence and unsupported questions explicit', async () => {
+    const model = scripted({ action: 'unsupported', calls: [] });
+    const final = await answerLocalQuestion(model, { db, today }, 'Compare Pooja final sheet today');
+    expect(final.answer).toContain('Pooja’s final sheet is not established');
+    expect(model.plan).not.toHaveBeenCalled();
+    const unknown = await answerLocalQuestion(model, { db, today }, 'What is the meaning of life?');
+    expect(unknown.sources).toBeUndefined();
+    expect(unknown.answer).toMatch(/beyond the available/);
+    expect(model.plan).toHaveBeenCalledOnce();
+  });
+
+  it('does not reinterpret actual cash receipts as delivery evidence', async () => {
+    const model = scripted(lookup('get_pending_collections'));
+    const answer = await answerLocalQuestion(model, { db, today }, 'How much money was actually received yesterday?');
+    expect(answer.sources).toBeUndefined();
+    expect(answer.answer).toMatch(/verified payment receipts/);
+    expect(answer.answer).not.toContain('Recorded DELIVERED');
+  });
+
   it('answers compound questions using rendered tool results, with one local inference and sources', async () => {
     const calls = [
       { name: 'get_pending_collections', input: { limit: 1 } },

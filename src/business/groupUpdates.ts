@@ -1,12 +1,14 @@
 import { BusinessDb } from './db';
 import { Instruction, isNewOrder, parseTargetDate } from './instructions';
 import { applyInstruction, currentSubscription, CustomerRecord, effectiveDate, upcomingDeliveries } from './actions';
-import { addDays } from './dates';
+import { addDays, todayIST } from './dates';
 import { planNextCycle } from './renewal';
 import { appendRemark } from './remarks';
 import { generateOneOffOrderId } from '../utils/ids';
 import { OllamaClient } from '../llm/ollama';
 import logger from '../utils/logger';
+import { parseFollowUpList } from './deliveryFollowUps';
+import { assistedReviewEnabled, stageDeliveryProposals } from './preparation';
 
 /**
  * Ingestion for the staff-only "Updates" WhatsApp group. Messages there are
@@ -37,6 +39,7 @@ export interface GroupProcessResult {
 
 interface GroupMessageRow {
   id: number;
+  received_at: string;
   message_text: string;
   external_message_id: string;
   reply_to_external_id: string;
@@ -60,6 +63,11 @@ export function insertGroupMessage(
   receivedAt: string,
   metadata: GroupMessageMetadata = {}
 ): number {
+  if (metadata.externalMessageId) {
+    const existing = db.prepare('SELECT id FROM group_messages WHERE external_message_id=? LIMIT 1')
+      .get(metadata.externalMessageId) as { id: number } | undefined;
+    if (existing) return existing.id;
+  }
   const result = db.prepare(`
     INSERT INTO group_messages
       (participant, message_text, received_at, external_message_id, reply_to_external_id)
@@ -327,6 +335,14 @@ async function classifyMessage(
   today: string,
   ollama?: OllamaClient
 ): Promise<ClassifyProposal> {
+  if (parseFollowUpList(text).length) {
+    return unclear('Staff follow-up list requires human review. HDTNP means hold did not pay; confirm each customer and effective date in Prepare sheet before applying a hold.');
+  }
+  const skip = text.trim().match(/^skip\s+(one|two|three|four|[1-9])\s+weeks?\s+for\s+([\p{L} .'’-]+)$/iu);
+  if (skip) {
+    const weeks = ({ one: 1, two: 2, three: 3, four: 4 } as Record<string, number>)[skip[1].toLowerCase()] ?? Number(skip[1]);
+    return uniqueCustomerProposal(db, skip[2].trim(), customer => proposeInstruction(customer, { type: 'SKIP', weeks }));
+  }
   if (looksLikeSubscriptionStart(text)) {
     return unclear('Subscription start/change requires manual confirmation');
   }
@@ -549,9 +565,14 @@ const TRANSACTION_FAILED_OUTCOME: ClassifyOutcome = {
 
 /** Process every unprocessed group message: classify, apply, audit, mark done. */
 export async function processGroupMessages(db: BusinessDb, today: string, ollama?: OllamaClient): Promise<GroupProcessResult> {
+  if (assistedReviewEnabled(db)) {
+    const processed = stageDeliveryProposals(db, today);
+    return { processed, oneOffOrders: 0, customerUpdates: 0, notes: 0,
+      escalated: processed ? [{ text: `${processed} messages staged`, reason: 'Confirm individual changes in Prepare sheet' }] : [] };
+  }
   const pending = db.prepare(`
-    SELECT id, message_text, external_message_id, reply_to_external_id
-    FROM group_messages WHERE processed_at IS NULL ORDER BY id
+    SELECT id, message_text, received_at, external_message_id, reply_to_external_id
+    FROM group_messages WHERE processed_at IS NULL ORDER BY received_at,id
   `).all() as GroupMessageRow[];
 
   const insertLog = db.prepare(`
@@ -576,11 +597,17 @@ export async function processGroupMessages(db: BusinessDb, today: string, ollama
 
   for (const item of buildWorkItems(pending)) {
     const primary = item.rows[item.rows.length - 1];
+    const dates = item.rows.map(row => {
+      const sent = new Date(row.received_at);
+      return Number.isNaN(sent.getTime()) ? today : todayIST(sent);
+    });
+    const messageDate = dates[0];
+    if (new Set(dates).size > 1) item.forceReviewReason = 'Quoted thread spans business dates — confirm which date each instruction refers to';
     let proposal: ClassifyProposal;
     try {
       proposal = item.forceReviewReason
         ? unclear(item.forceReviewReason)
-        : await classifyMessage(db, item.text, today, ollama);
+        : await classifyMessage(db, item.text, messageDate, ollama);
     } catch (error) {
       logger.error({ error, messageId: primary.id }, 'Group-update classification failed');
       proposal = unclear('Classification error — see logs');
@@ -589,7 +616,7 @@ export async function processGroupMessages(db: BusinessDb, today: string, ollama
     let outcome: ClassifyOutcome;
     try {
       outcome = db.transaction(() => {
-        const applied = applyProposal(db, proposal, today);
+        const applied = applyProposal(db, proposal, messageDate);
         audit(item.rows, row => row.id === primary.id
           ? applied
           : { ...applied, actionTaken: `Merged into quoted thread ending at message ${primary.id}` });

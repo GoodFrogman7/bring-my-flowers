@@ -63,6 +63,46 @@ afterAll(() => {
 });
 
 describe('owner dashboard', () => {
+  it('supports assisted review through the preparation page and API', async () => {
+    const page = await request('GET','/prepare');
+    expect(page.status).toBe(200);
+    const script = String(page.json).match(/<script>([\s\S]*)<\/script>/)![1];
+    expect(() => new Function(script)).not.toThrow();
+    expect((await request('POST','/api/preparation/enable',{})).status).toBe(200);
+    await request('POST','/api/updates',{text:'Hold Dash Customer'});
+    await request('POST','/api/preparation/stage',{date:TODAY});
+    const draft=await request('GET','/api/preparation?date='+TODAY);
+    expect(draft.json.pending).toBe(1);
+    expect(draft.json.freshness.asOf).toBe(TODAY);
+    expect(draft.json.freshness.warnings.length).toBeGreaterThan(0);
+    expect((await request('POST','/api/preparation/finalize',{date:TODAY,token:draft.json.token})).status).toBe(409);
+    const proposal=draft.json.proposals[0];
+    expect((await request('POST','/api/preparation/proposals/'+proposal.id,{decision:'APPLY',reason:'Pooja confirmed',effectiveDate:TODAY})).status).toBe(200);
+    const reviewed=await request('GET','/api/preparation?date='+TODAY);
+    expect(reviewed.json.rows).toHaveLength(0);
+    const final=await request('POST','/api/preparation/finalize',{date:TODAY,token:reviewed.json.token});
+    expect(final.status).toBe(200);
+    const download=await fetch(base+'/api/preparation/final/'+final.json.id);
+    expect(download.status).toBe(200);
+    expect(download.headers.get('content-disposition')).toContain('FINAL-v1');
+  });
+  it('labels snapshot pages and final downloads as previews', async () => {
+    const preview = startDashboard({ db, answer: async () => '', port: 0, today: () => TODAY, previewMode: true });
+    try {
+      await new Promise<void>(resolve => preview.on('listening', resolve));
+      const origin = `http://127.0.0.1:${(preview.address() as AddressInfo).port}`;
+      for (const url of ['/', '/prepare']) {
+        expect(String((await request('GET', url, undefined, origin)).json)).toContain('PREVIEW — isolated data copy');
+      }
+      await request('POST', '/api/preparation/enable', {}, origin);
+      const draft = await request('GET', '/api/preparation?date=' + TODAY, undefined, origin);
+      const final = await request('POST', '/api/preparation/finalize', { date: TODAY, token: draft.json.token }, origin);
+      const download = await fetch(origin + '/api/preparation/final/' + final.json.id);
+      expect(download.headers.get('content-disposition')).toContain('PREVIEW-delivery-');
+    } finally {
+      await new Promise<void>(resolve => preview.close(() => resolve()));
+    }
+  });
   it('serves the page and the overview numbers', async () => {
     const page = await request('GET', '/');
     expect(page.status).toBe(200);
@@ -183,6 +223,9 @@ describe('owner dashboard', () => {
   it('refuses cross-site POSTs and foreign Host headers', async () => {
     const forged = await fetch(`${base}/api/updates/apply`, { method: 'POST', headers: { Origin: 'https://evil.example' } });
     expect(forged.status).toBe(403);
+    const forgedPreparation = await fetch(`${base}/api/preparation/enable`, { method: 'POST', headers: { Origin: 'https://evil.example' } });
+    expect(forgedPreparation.status).toBe(403);
+    expect((await request('GET', '/api/preparation')).json.enabled).toBe(false);
 
     const sameSite = await fetch(`${base}/api/updates/apply`, { method: 'POST', headers: { Origin: base } });
     expect(sameSite.status).not.toBe(403);

@@ -2,6 +2,14 @@
 
 The owner console runs the flower subscription business on SQLite. A local Ollama model helps the owner look up deliveries, balances, procurement and shop policies, and preview staff updates. The project also includes WhatsApp bots for customer ordering.
 
+## Current private preview
+
+The `codex/business-local-ai` implementation preserves the three original commits through `2fb1b98` and adds source freshness, delivery evidence, assisted review, immutable final sheets and evaluation. Follow the [local AI runbook](docs/LOCAL-AI-RUNBOOK.md) for the running Windows preview, restart instructions and remaining data requirements. The [ordered development plan](docs/LOCAL-AI-PLAN.md) describes reconciliation, operational acceptance and later training.
+
+On the configured PC, run `scripts/launch-local-ai.ps1 -OpenBrowser` or open **http://127.0.0.1:8789**. It uses a separate copy of the shop database. The original bot remains stopped. Questions return grounded local answers; changes enter a reviewed proposal. Older unresolved review items block finalization.
+
+Use `npm run ai:evaluate` for real-model application acceptance and `npm test` for automated regressions. The fictional demo below shares port 8789; run one console at a time.
+
 ## Try the local owner assistant
 
 Install Node.js 22 or 24 LTS and open Ollama on the same computer. From the project folder, run these commands. [Ollama downloads](https://ollama.com/download)

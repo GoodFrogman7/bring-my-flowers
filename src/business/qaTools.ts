@@ -7,6 +7,7 @@ import { findCustomersByName } from './groupUpdates';
 import { addDays } from './dates';
 import { CustomerRecord } from './actions';
 import { lookupShopPolicy, SHOP_POLICY_TOPICS, ShopPolicyTopic } from './shopHandbook';
+import { getDeliveryEvidence, getSourceFreshness } from './deliveryEvidence';
 
 export interface QaToolContext {
   db: BusinessDb;
@@ -134,11 +135,17 @@ function findCustomers({ db, today }: QaToolContext, input: QaArguments) {
 }
 
 const TOOLS = [
+  defineTool('get_delivery_evidence',
+    'Raw scheduled records, recorded DELIVERED statuses, unverified imported feedback, and saved sheet versions for one explicit date. These sources do not prove completed deliveries.',
+    { date: dateArg }, ['date'], ({ db, today }, input) => getDeliveryEvidence(db, resolveDate(input.date!, today), today)),
+  defineTool('get_source_freshness',
+    'Latest stored chat and feedback dates, unprocessed messages and unresolved reviews. Source age does not prove synchronization completeness.',
+    {}, [], ({ db, today }) => getSourceFreshness(db, today)),
   defineTool('find_customer',
     'Look up the profile, current balance, next delivery, restrictions or address of a named customer or exact customer ID.',
     { name: { ...nameArg, description: 'Name or exact customer ID such as #401' }, field: customerField }, ['name'], findCustomers),
   defineTool('get_deliveries',
-    'Rows on the delivery sheet for one day, including sheet revenue and amount to collect. Optionally filter by exact zone.',
+    'Scheduled delivery-sheet rows for one day, including sheet revenue and amount to collect. Not actual completed delivery evidence. Optionally filter by exact zone.',
     { date: dateArg, zone: zoneArg, limit: limitArg }, [], ({ db, today }, input) => {
       const date = resolveDate(input.date ?? 'today', today);
       const all = dueRows(db, date);
@@ -252,7 +259,7 @@ function checkedTool(name: string, input: Record<string, unknown>) {
     }
     if (key === 'date' && !['today', 'tomorrow', 'yesterday'].includes(value)) {
       const parsed = new Date(`${value}T00:00:00Z`);
-      if (!/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+      if (!/^\d{4}-\d\d-\d\d$/.test(value) || value.startsWith('0000') || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
         throw new Error('Use today, tomorrow, yesterday or a real date in YYYY-MM-DD format');
       }
     }

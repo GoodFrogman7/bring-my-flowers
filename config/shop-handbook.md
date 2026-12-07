@@ -23,6 +23,8 @@ Staff use recent deliveries, seasonal and premium weeks, and cost per stem to se
 
 Customers can skip a delivery or put a subscription on hold with one day's notice.
 
+The owner confirmed that HDTNP means “hold did not pay”. Treat an HDTNP follow-up as a proposed payment-related hold for the named customer. Match the customer and have staff confirm the proposal before changing the subscription. Collection reminders and payment promises are not proof of payment or automatic hold instructions.
+
 ## Replacement
 
 Bring My Flowers offers a 48-hour replacement policy.

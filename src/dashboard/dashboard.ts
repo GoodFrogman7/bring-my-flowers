@@ -23,6 +23,9 @@ import {
   ownerSheetDmEnabled
 } from '../scheduler/groupUpdates';
 import logger from '../utils/logger';
+import { PREPARE_HTML } from './preparePage';
+import { assistedReviewEnabled, enableAssistedReview, stageDeliveryProposals, decideProposal, preparationSnapshot, finalizeSheet, validDate } from '../business/preparation';
+import { getSourceFreshness } from '../business/deliveryEvidence';
 
 /**
  * Owner console: deliveries, pending collections, the manual-review queue,
@@ -43,6 +46,8 @@ export interface DashboardOptions {
   delSheetDir?: string;
   today?: () => string;
   qaMode?: string;
+  /** Marks an isolated copy used for review/testing; does not change route permissions. */
+  previewMode?: boolean;
   /** Live WhatsApp health from the Baileys bot (optional for sandbox/dev). */
   getWhatsAppHealth?: () => WhatsAppHealth | null;
   sessionPath?: string;
@@ -167,6 +172,8 @@ export function startDashboard(options: DashboardOptions): http.Server {
   const whatsappRequired = inputMode !== 'dashboard';
   const scalar = (sql: string): number => (db.prepare(sql).get() as { n: number }).n;
   let manualApplyInFlight = false;
+  const previewBanner = '<p style="padding:16px;margin:0;background:#fff2cc;color:#3c310d;text-align:center"><strong>PREVIEW — isolated data copy. The original business records are unchanged. Downloads are for review, not live dispatch.</strong></p>';
+  const withPreview = (html: string): string => options.previewMode ? html.replace('<body>', '<body>' + previewBanner) : html;
 
   const app = express();
   app.use(express.json());
@@ -222,8 +229,49 @@ export function startDashboard(options: DashboardOptions): http.Server {
     };
   };
 
-  app.get('/', sendHtml(DASHBOARD_HTML));
+  app.get('/', sendHtml(withPreview(DASHBOARD_HTML)));
   app.get('/link', sendHtml(LINK_HTML));
+  app.get('/prepare', sendHtml(withPreview(PREPARE_HTML)));
+  app.get('/api/preparation', (req, res) => {
+    try {
+      const date = validDate(req.query.date ?? addDays(today(), 1));
+      res.json({ ...preparationSnapshot(db, date), today: today(), enabled: assistedReviewEnabled(db),
+        freshness: getSourceFreshness(db, today()),
+        customers: db.prepare('SELECT id,name FROM customers ORDER BY name').all(),
+        lastMessage: (db.prepare('SELECT max(received_at) value FROM group_messages').get() as {value: string | null}).value });
+    } catch (error) { sendError(res, 400, (error as Error).message); }
+  });
+  app.post('/api/preparation/enable', (_req, res) => {
+    enableAssistedReview(db);
+    res.json({ enabled: true });
+  });
+  app.post('/api/preparation/stage', (req, res) => {
+    try {
+      if (!assistedReviewEnabled(db)) throw new Error('Enable assisted review first');
+      res.json({ staged: stageDeliveryProposals(db, validDate(req.body?.date)) });
+    } catch (error) { sendError(res, 400, (error as Error).message); }
+  });
+  app.post('/api/preparation/proposals/:id', (req, res) => {
+    try {
+      if (!assistedReviewEnabled(db)) throw new Error('Enable assisted review first');
+      decideProposal(db, Number(req.params.id), req.body, today());
+      res.json({ saved: true });
+    } catch (error) { sendError(res, 409, (error as Error).message); }
+  });
+  app.post('/api/preparation/finalize', (req, res) => {
+    try {
+      if (!assistedReviewEnabled(db)) throw new Error('Enable assisted review first');
+      res.json({ id: finalizeSheet(db, validDate(req.body?.date), String(req.body?.token ?? '')) });
+    } catch (error) { sendError(res, 409, (error as Error).message); }
+  });
+  app.get('/api/preparation/final/:id', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return sendError(res, 400, 'Choose a valid final version');
+    const version = db.prepare('SELECT date,version,workbook FROM sheet_versions WHERE id=?').get(id) as {date: string; version: number; workbook: Buffer} | undefined;
+    if (!version) return sendError(res, 404, 'Final version not found');
+    res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.attachment(`${options.previewMode ? 'PREVIEW-' : ''}delivery-${version.date}-FINAL-v${version.version}.xlsx`).send(version.workbook);
+  });
   app.get('/architecture', sendHtml(ARCHITECTURE_HTML));
 
   app.use('/assets', express.static(path.resolve('docs/assets')));

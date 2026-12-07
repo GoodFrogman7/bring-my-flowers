@@ -10,6 +10,8 @@ export interface OwnerAnswer {
   mode: string;
   sources?: string[];
   draft?: string;
+  warnings?: string[];
+  dataAsOf?: string;
 }
 
 interface Lookup {
@@ -17,6 +19,15 @@ interface Lookup {
   input: Record<string, unknown>;
 }
 type Plan = { action: 'lookup'; calls: Lookup[] } | { action: 'preview' | 'unsupported' | 'clarify'; reason?: string };
+
+/** Explicit staff commands always enter the existing read-only preview parser.
+ * Policy questions stay on the lookup path; this never authorizes a write. */
+export function isStaffInstruction(question: string): boolean {
+  const text = question.trim().replace(/^(?:please|pls|plz)\s+/i, '');
+  if (/^(?:hold|resume|skip|renewal|cancellation)\s+(?:policy|policies|rules?|procedure|meaning)\b/i.test(text)) return false;
+  return /^(?:hold|resume|skip|reschedule|renew|cancel|pause|stop|mark)\s+\S/i.test(text)
+    || /^HDTNP(?:\s|:)/i.test(text);
+}
 
 const MAX_LOOKUPS = 3;
 const tools = qaToolDefinitions();
@@ -49,6 +60,7 @@ Return one JSON object with action and calls. Plan only the CURRENT question. Us
 - unsupported: these tools cannot answer the request. Examples include profit margins, weather, forecasts, refunds and totals over a month. Never substitute delivery revenue for profit.
 For preview, clarify and unsupported return an empty calls array. Never invent a customer, zone, package, filter or date.
 An individual balance or next delivery needs find_customer. Who owes the most needs get_pending_collections with limit 1. A staff review queue is different from a pending collection. Questions about general shop rules (holds, replacements or payment reminders) use get_shop_policy. A particular pack's composition uses get_pack_recipe.
+Actual completed/delivered questions and Pooja's final sheet require get_delivery_evidence with an explicit date. Never substitute get_deliveries for completion evidence. Data age and synchronization questions use get_source_freshness.
 Each call has a name and an input object. Use only the arguments listed for that tool.
 Dates use the provided India business date. Use today, tomorrow, yesterday or YYYY-MM-DD. In a future delivery question "kal" means tomorrow.
 Examples:
@@ -156,6 +168,32 @@ function contextualQuestion(question: string, history: readonly string[], today:
   return `${subject} on ${[...dates][0]}?`;
 }
 
+/** High-risk evidence intents are resolved before inference or sheet-count fallbacks. */
+export function answerEvidenceQuestion(context: QaToolContext, question: string, history: readonly string[] = []): OwnerAnswer | null {
+  const current = contextualQuestion(question, history.slice(-MAX_HISTORY_QUESTIONS), context.today);
+  if (/^\s*(?:preview\s*:|mark\b|set\b|record\b|update\b|change\b|confirm\b|complete\b|deliver\b|send\b|hold\b|resume\b|skip\b)/i.test(current)) return null;
+  if (unsupportedMetric.test(current) || (receipt.test(current) && /\b(?:money|cash|amount|payments?|receipts?)\b/i.test(current))) return null;
+  const freshness = /\b(?:source freshness|data freshness|last sync(?:ed)?|latest (?:stored )?chat|stale (?:data|records)|how (?:current|fresh|old) (?:is|are) (?:the |our )?(?:data|records))\b/i.test(current);
+  const completion = /\b(?:delivered|completed (?:deliveries|delivery|orders?)|actual (?:deliveries|delivery|delivery records)|actually\b.{0,25}\b(?:deliver\w*|sent|received)|delivery (?:outcomes?|completion|proof)|proof of delivery|(?:did|have|has|was|were)\b.{0,30}\bdeliver(?:ed)?|deliver(?:y|ies)\b.{0,40}\b(?:done|completed|gone out|hui|hua|ho gayi)|received (?:flowers|delivery))\b/i.test(current);
+  const finalSheet = /\b(?:(?:pooja|puja)\b.{0,60}\b(?:sheet|final)|final (?:delivery )?sheet|(?:sheet|sheets)\b.{0,60}\b(?:pooja|puja|final)|delivery discrepanc\w*|reconcil\w*)\b/i.test(current);
+  if (!freshness && !completion && !finalSheet) return null;
+  if (receipt.test(current) && !completion && !finalSheet) return null;
+  let input: Record<string, unknown> = {};
+  if (!freshness || completion || finalSheet) {
+    const dates = mentionedDates(current, context.today);
+    const ambiguousKal = /\bkal\b|कल/i.test(current) && !/\b(?:was|were|did|tha|thi|th[ei]n|hua|hui|will|tomorrow|yesterday)\b|था|थी|थे|हुआ|हुई/i.test(current);
+    if (dates.size !== 1 || ambiguousKal || reportingPeriod.test(current) || (wholeMonth.test(current) && !namedDate.test(current))) {
+      return { mode: 'local-evidence', answer: 'Which single delivery date should I inspect? Please give YYYY-MM-DD, today, or yesterday. I cannot infer completed deliveries or Pooja’s final sheet from scheduled counts.' };
+    }
+    input = { date: [...dates][0] };
+    try { validateLocalToolCall('get_delivery_evidence', input); }
+    catch { return { mode: 'local-evidence', answer: 'Please give one real delivery date as YYYY-MM-DD. I have not substituted today or queried a different date.' }; }
+  }
+  const result = runLocalTool(context, Object.keys(input).length ? 'get_delivery_evidence' : 'get_source_freshness', input);
+  return { mode: 'local-evidence', answer: result.answer,
+    sources: [result.source, ...(result.sources ?? [])], warnings: result.warnings, dataAsOf: context.today };
+}
+
 function namedBalance(question: string): Lookup | undefined {
   const named = question.match(/\bhow much (?:does|did) (.+?) (?:owe|have outstanding)\b/i)
     ?? question.match(/\b(?:balance|amount owed) (?:of|for) ([\p{L}\p{M}\d][\p{L}\p{M}\d .#'-]{0,99})[?!.]*$/iu)
@@ -249,8 +287,9 @@ function scopeLookup(plan: Extract<Plan, { action: 'lookup' }>, question: string
       return { action: 'clarify', reason: 'Which zone name appears in the customer register? I need it to limit this lookup.' };
     }
   }
-  const dated = calls.filter(call => ['get_deliveries', 'get_procurement'].includes(call.name));
+  const dated = calls.filter(call => ['get_deliveries', 'get_procurement', 'get_delivery_evidence'].includes(call.name));
   if (dated.length && !dates.size) {
+    if (dated.some(call => call.name === 'get_delivery_evidence')) return { action: 'clarify', reason: 'Which single delivery date should I inspect? Please enter YYYY-MM-DD.' };
     // A fresh question gets the tool's documented default. A date can carry
     // across a follow-up, but a date invented by the model cannot enter a query.
     const datePhrase = /\b(?:\d+(?:st|nd|rd|th)|in (?:\d+|two|three) days|parso[n]?)\b|\d[/-]\d|परसों/i;
@@ -310,7 +349,10 @@ export async function answerLocalQuestion(
   history: readonly string[] = []
 ): Promise<OwnerAnswer> {
   if (!question.trim() || question.length > MAX_QUESTION_CHARS) throw new Error('Invalid question length.');
+  if (isStaffInstruction(question)) return previewGroupUpdate(context.db, question, context.today);
   if (unsupportedMetric.test(question)) return { mode: 'local-tools', answer: unsupported };
+  const evidence = answerEvidenceQuestion(context, question, history);
+  if (evidence) return evidence;
   const previousQuestions = history.slice(-MAX_HISTORY_QUESTIONS).map(q => q.slice(0, MAX_HISTORY_CHARS));
   const lookupQuestion = contextualQuestion(question, previousQuestions, context.today);
   const prompt = JSON.stringify({ todayIST: context.today, previousQuestions, currentQuestion: lookupQuestion });
@@ -334,6 +376,7 @@ export async function answerLocalQuestion(
   return {
     mode: 'ollama',
     answer: results.map(result => result.answer).join('\n\n'),
-    sources: [...new Set(results.map(result => result.source))]
+    sources: [...new Set(results.flatMap(result => [result.source, ...(result.sources ?? [])]))],
+    ...(results.some(result => result.warnings?.length) ? { warnings: [...new Set(results.flatMap(result => result.warnings ?? []))], dataAsOf: context.today } : {})
   };
 }

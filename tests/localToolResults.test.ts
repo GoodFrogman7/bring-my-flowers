@@ -27,6 +27,19 @@ beforeEach(() => {
 afterEach(() => ctx.db.close());
 
 describe('local owner tools', () => {
+  it('requires a real explicit evidence date and renders source freshness without exposing chat text', () => {
+    for (const input of [{}, { date: '0000-01-01' }, { date: '2026-02-30' }, { date: 'tomorrow', zone: 'North' }]) {
+      expect(() => validateLocalToolCall('get_delivery_evidence', input)).toThrow();
+    }
+    ctx.db.prepare('INSERT INTO group_messages (received_at,message_text) VALUES (?,?)').run('2026-06-01T12:00:00Z', 'Private text not requested');
+    const result = runLocalTool(ctx, 'get_source_freshness', {});
+    expect(result.answer).toContain('2026-06-01T12:00:00Z');
+    expect(result.answer).not.toContain('Private text');
+    expect(result.sources).toContain('group_messages:1');
+    expect(result.warnings?.join(' ')).toContain('stale for daily operations');
+    expect(runLocalTool(ctx, 'get_delivery_evidence', { date: 'tomorrow' }).answer).toContain('2026-07-15');
+  });
+
   it('rejects unknown calls, unknown parameters, malformed dates and broad lookups before reading data', () => {
     const cases: Array<[string, Record<string, unknown>]> = [
       ['record_payment', {}], ['toString', {}], ['get_business_overview', { query: 'anything' }],

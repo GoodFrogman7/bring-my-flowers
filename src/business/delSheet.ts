@@ -5,6 +5,7 @@ import { BusinessDb, restrictionsByCustomer } from './db';
 import { deliveryStatusString, displayPhones, PaymentStatus } from './parse';
 import { assignFlowers, buildProcurement, loadRecipes, loadFlowers, AssignedItem, FlowerRow, PackRecipe } from './assignment';
 import logger from '../utils/logger';
+import { deliveryFollowUps } from './deliveryFollowUps';
 
 /**
  * The daily delivery sheet in the owner's exact 30-column format, including the
@@ -150,6 +151,15 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     });
   }
 
+  // Older read-only snapshots have no preparation tables until explicitly migrated.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='delivery_notes'").get()) {
+    const instructions = db.prepare('SELECT customer_id,note FROM delivery_notes WHERE date=? ORDER BY proposal_id')
+      .all(date) as Array<{ customer_id: string; note: string }>;
+    for (const row of rows) {
+      const notes = instructions.filter(note => note.customer_id === row.id).map(note => note.note);
+      row.extraInstruction = [row.extraInstruction, ...notes].filter(Boolean).join(' | ');
+    }
+  }
   return rows;
 }
 
@@ -197,6 +207,13 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(grid), 'Sheet1');
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_settings'").get() &&
+      db.prepare("SELECT 1 FROM workflow_settings WHERE key='assisted_review' AND value='1'").get()) {
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['DRAFT — not finalized', date],
+      ['Review outstanding instructions and finalize in Prepare sheet before dispatch.']
+    ]), 'Status');
+  }
 
   // Procurement tab: the owner's Sheet2 "TO BUY" math over the auto-assigned rows.
   const procurement = buildProcurement(rows.map(row => row.assigned), flowers);
@@ -210,6 +227,20 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
     ...manual.map(entry => [`#${entry.id}`, entry.name, entry.reason])
   ];
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(procurementGrid), 'Procurement');
+
+  const followUps = deliveryFollowUps(db, date);
+  const included = new Set(rows.map(row => row.id));
+  const followUpGrid: unknown[][] = [
+    ['Staff follow-ups for review', date],
+    ['Messages from this and the preceding business date. Confirm applicability; earlier lists may be revised by later messages.'],
+    ['HDTNP = hold: did not pay. Human confirmation is required before a hold. Collection requests do not confirm payment or completed delivery.'],
+    ['Message ID', 'Sent (UTC)', 'Section', 'Customer ID', 'Customer', 'On this sheet', 'Instruction (verbatim)', 'Review'],
+    ...followUps.map(entry => [entry.messageId, entry.receivedAt, entry.section, entry.customerId, entry.customerName,
+      entry.customerId ? (included.has(entry.customerId) ? 'Yes' : 'No') : 'Unknown', entry.instruction, entry.matchStatus])
+  ];
+  const followUpSheet = XLSX.utils.aoa_to_sheet(followUpGrid);
+  followUpSheet['!cols'] = [12, 26, 24, 14, 28, 18, 85, 42].map(wch => ({ wch }));
+  XLSX.utils.book_append_sheet(workbook, followUpSheet, 'Staff follow-ups');
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   XLSX.writeFile(workbook, outPath);

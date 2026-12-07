@@ -11,6 +11,39 @@ import * as path from 'path';
  *   restrictions (per customer), flowers + price history (procurement)
  */
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS workflow_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS delivery_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id INTEGER NOT NULL REFERENCES group_messages(id),
+  line_number INTEGER NOT NULL,
+  source_text TEXT NOT NULL,
+  customer_id TEXT NOT NULL DEFAULT '',
+  suggested_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'REVIEW',
+  effective_date TEXT NOT NULL,
+  weeks INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','APPLIED','IGNORED')),
+  decision_reason TEXT NOT NULL DEFAULT '',
+  decided_at TEXT,
+  UNIQUE(message_id,line_number)
+);
+CREATE TABLE IF NOT EXISTS delivery_notes (
+  proposal_id INTEGER PRIMARY KEY REFERENCES delivery_proposals(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  date TEXT NOT NULL,
+  note TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sheet_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  input_token TEXT NOT NULL,
+  rows_json TEXT NOT NULL,
+  workbook BLOB NOT NULL,
+  UNIQUE(date,version)
+);
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,                -- stable numeric ID ('588'), or G-/CP- prefixed
   name TEXT NOT NULL DEFAULT '',
@@ -192,7 +225,7 @@ const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS idx_one_time_delivery_date ON one_time_orders(delivery_date)`
 ];
 
-export function openDb(filePath: string): Database.Database {
+export function openDb(filePath: string, options: { dataMigrations?: boolean } = {}): Database.Database {
   if (filePath !== ':memory:') fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const db = new Database(filePath);
   db.pragma('journal_mode = WAL');
@@ -205,7 +238,8 @@ export function openDb(filePath: string): Database.Database {
       // Already applied (SQLite has no ADD COLUMN IF NOT EXISTS).
     }
   }
-  runVersionedMigrations(db);
+  // Snapshot workbenches can add missing tables/columns without historical row rewrites.
+  if (options.dataMigrations !== false) runVersionedMigrations(db);
   return db;
 }
 

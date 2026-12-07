@@ -360,6 +360,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="hero-copy">
       <div class="eyebrow">Owner console · Gurgaon</div>
       <h1>Your shop,<br>one quiet dashboard.</h1>
+      <p><a class="action" href="/prepare">Prepare and finalize delivery sheet</a></p>
       <p class="lead">Deliveries, collections, review queue, and tomorrow's sheet — without WhatsApp noise. Staff call the bot when they need it.</p>
       <div class="hero-stats">
         <div class="hero-stat"><div class="num" id="stat-customers">—</div><div class="lbl">Customers</div></div>

@@ -5,6 +5,8 @@ export { validateQaToolCall as validateLocalToolCall } from './qaTools';
 export interface LocalToolAnswer {
   answer: string;
   source: string;
+  sources?: string[];
+  warnings?: string[];
 }
 
 const amount = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
@@ -27,6 +29,43 @@ export function runLocalTool(context: QaToolContext, name: string, input: Record
   const result = readQaTool(context, name, input);
   const limit = typeof input.limit === 'number' ? input.limit : 5;
   switch (result.name) {
+    case 'get_delivery_evidence': {
+      const evidence = result.data;
+      const refs = [...evidence.schedules.rows.slice(0, 5).map(row => row.ref),
+        ...evidence.rawFeedback.rows.slice(0, 5).map(row => row.ref),
+        ...(evidence.preparation.latestVersion ? [evidence.preparation.latestVersion.ref] : [])];
+      const unknown = (value: number | null) => value === null ? 'unavailable' : String(value);
+      return {
+        answer: [
+          `Whole-day stored evidence · ${evidence.date} (not customer- or zone-filtered).`,
+          `Raw schedule rows: ${unknown(evidence.schedules.count)}; PLANNED status: ${evidence.schedules.available ? evidence.schedules.byStatus.PLANNED ?? 0 : 'unavailable'}. These include held/closed subscriptions.`,
+          `Recorded DELIVERED status: ${evidence.schedules.available ? evidence.schedules.byStatus.DELIVERED ?? 0 : 'unavailable'}. This is database status, not independently verified proof.`,
+          `Raw feedback rows: ${unknown(evidence.rawFeedback.count)}; blank outcome rows: ${unknown(evidence.rawFeedback.blankRows)}. Imported rows can be plans or incomplete feedback.`,
+          'Verified completed deliveries: unknown. Do not add schedule, feedback, and one-time-order counts.',
+          `One-time order records: ${unknown(evidence.oneTimeOrders.count)}; payment status does not establish delivery.`,
+          `Saved sheet versions: ${unknown(evidence.preparation.savedVersions)}; pending proposals through this date: ${unknown(evidence.preparation.pendingForDate)}.`,
+          evidence.preparation.latestVersion
+            ? `Latest saved version: ${evidence.preparation.latestVersion.version} [${evidence.preparation.latestVersion.ref}]. Its presence does not identify it as Pooja’s final sheet or confirm dispatch.`
+            : 'Pooja’s final sheet is not established in saved versions; no final-sheet discrepancy comparison can be claimed.',
+          ...evidence.schedules.rows.slice(0, 5).map(row => `[${row.ref}] ${label(row.status)} · subscription ${row.subscriptionStatus ?? 'unknown'}${row.customerId ? ` · customer #${label(row.customerId)}` : ''}`),
+          ...(evidence.schedules.count !== null && evidence.schedules.count > 5 ? ['Schedule reference examples limited to five; counts cover all records.'] : [])
+        ].join('\n'),
+        source: `Delivery evidence · ${evidence.date}`, sources: refs, warnings: evidence.warnings
+      };
+    }
+    case 'get_source_freshness': {
+      const freshness = result.data;
+      return {
+        answer: [`Stored-source status as of ${freshness.asOf} (Asia/Kolkata).`,
+          `Latest stored chat: ${freshness.groupMessages.latestReceivedAt ?? 'unavailable'}.`,
+          `Latest feedback/log date: ${freshness.deliveryLog.latestDate ?? 'unavailable'}.`,
+          `Unprocessed messages: ${freshness.groupMessages.pending ?? 'unknown'}; unresolved reviews: ${freshness.unresolvedReviews ?? 'unknown'}.`,
+          'These dates do not prove that all messages or final sheets have been received.'
+        ].join('\n'),
+        source: 'Stored source freshness',
+        sources: freshness.groupMessages.latestRef ? [freshness.groupMessages.latestRef] : [], warnings: freshness.warnings
+      };
+    }
     case 'find_customer': {
       const term = String(input.name).trim();
       const matches = result.data;

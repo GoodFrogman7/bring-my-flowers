@@ -10,6 +10,52 @@ const config = { endpoint: 'http://127.0.0.1:11434', model: 'llama3.2:3b', timeo
 afterEach(() => vi.restoreAllMocks());
 
 describe('owner assistant configuration', () => {
+  it('previews a direct hold even with the model offline, without changing the subscription', async () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec("INSERT INTO customers(id,name) VALUES ('1','Mira Petal'); INSERT INTO subscriptions(customer_id,status) VALUES ('1','ACTIVE')");
+      const qa = createOwnerQa(config, { LLM_PROVIDER: 'ollama' });
+      const plan = vi.spyOn(qa.localModel!, 'plan').mockRejectedValue(new LocalOllamaError('unavailable', 'offline'));
+      const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', ...qa });
+      db.pragma('query_only = ON');
+      const result = await assistant.answerDetailed('Hold Mira Petal', '2026-12-07');
+      expect(result.draft).toBe('Hold Mira Petal');
+      expect(result.mode).toBe('preview');
+      expect(plan).not.toHaveBeenCalled();
+      expect(db.prepare('SELECT status FROM subscriptions').pluck().get()).toBe('ACTIVE');
+    } finally { db.close(); }
+  });
+
+  it('surfaces stale evidence and never invokes local or hosted inference for completed-delivery questions', async () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec(`INSERT INTO deliveries(planned_date,status) VALUES ('2026-12-06','PLANNED'),('2026-12-06','DELIVERED');
+        INSERT INTO group_messages(received_at,message_text) VALUES ('2026-10-29T12:00:00Z','Private staff note');
+        INSERT INTO delivery_log(customer_id,date,source) VALUES ('fixture','2026-08-11','older-feedback.xlsx');`);
+      const qa = createOwnerQa(config, { LLM_PROVIDER: 'ollama' });
+      const plan = vi.spyOn(qa.localModel!, 'plan').mockRejectedValue(new LocalOllamaError('unavailable', 'offline'));
+      const chat = vi.fn(async () => { throw new Error('Cloud must not be called'); });
+      const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', ...qa, provider: { name: 'cloud-test', chat } });
+      const answer = await assistant.answerDetailed('How many were actually delivered yesterday?', '2026-12-07');
+      expect(answer.answer).toContain('Recorded DELIVERED status: 1');
+      expect(answer.answer).toContain('Verified completed deliveries: unknown');
+      expect(answer.answer).toContain('2026-10-29T12:00:00Z');
+      expect(answer.answer).toContain('2026-08-11');
+      expect(answer.answer).toContain('stale for daily operations');
+      expect(answer.warnings?.join(' ')).toContain('39 calendar days old');
+      expect(answer.dataAsOf).toBe('2026-12-07');
+      expect(answer.sources).toContain('deliveries:2');
+      expect(answer.answer).not.toContain('Private staff note');
+      expect(plan).not.toHaveBeenCalled();
+      expect(chat).not.toHaveBeenCalled();
+      const fallback = await assistant.answerDetailed('Who owes us the most?', '2026-12-07');
+      expect(fallback.mode).toContain('fallback');
+      expect(fallback.answer).toContain('Source status as of 2026-12-07');
+      expect(fallback.sources).toBeDefined();
+      expect(chat).not.toHaveBeenCalled();
+    } finally { db.close(); }
+  });
+
   it('selects local inference by default, including on a PC with hosted API keys', () => {
     const qa = createOwnerQa(config, { OPENAI_API_KEY: 'test', ANTHROPIC_API_KEY: 'test' });
     expect(qa.localModel?.model).toBe(config.model);

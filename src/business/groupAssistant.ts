@@ -18,9 +18,15 @@ import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
 import { LLMProvider } from '../llm/provider';
 import { LocalOllama, LocalOllamaError } from '../llm/localOllama';
-import { answerLocalQuestion, OwnerAnswer } from './localAgent';
+import { answerEvidenceQuestion, answerLocalQuestion, isStaffInstruction, OwnerAnswer } from './localAgent';
+import { getSourceFreshness } from './deliveryEvidence';
 import { answerQuestion, answerWithLocalToolDetails } from './qaAgent';
 import logger from '../utils/logger';
+import * as fs from 'fs';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { parseFollowUpList } from './deliveryFollowUps';
+import { assistedReviewEnabled } from './preparation';
 
 /**
  * Live layer over the "Updates" group, on top of the nightly ingestion:
@@ -272,6 +278,22 @@ export class GroupAssistant {
         metadata.receivedAt ?? new Date().toISOString(),
         metadata
       );
+      // Refresh existing local drafts after late follow-ups; preserve every
+      // previous workbook and keep WhatsApp's silent-listener behavior intact.
+      if (parseFollowUpList(text).length && this.options.delSheetDir) {
+        for (const date of [today, addDays(today, 1)]) {
+          const file = path.join(this.options.delSheetDir, `del-sheet-${date}.xlsx`);
+          if (!fs.existsSync(file)) continue;
+          try {
+            const archive = path.join(this.options.delSheetDir, 'sheet-history');
+            fs.mkdirSync(archive, { recursive: true });
+            fs.copyFileSync(file, path.join(archive, `${path.basename(file, '.xlsx')}-${Date.now()}-${randomUUID()}.xlsx`), fs.constants.COPYFILE_EXCL);
+            writeDelSheetDetailed(db, date, file);
+          } catch (error) {
+            logger.error({ error, file }, 'Follow-up saved, but local sheet refresh failed');
+          }
+        }
+      }
       return;
     }
 
@@ -302,12 +324,28 @@ export class GroupAssistant {
   }
 
   async answerDetailed(question: string, today: string, history: readonly string[] = []): Promise<OwnerAnswer> {
+    const result = await this.answerDetailedRaw(question, today, history);
+    if (!result.sources?.length || result.draft !== undefined) return result;
+    const freshness = getSourceFreshness(this.options.db, today);
+    const warnings = [...new Set([...(result.warnings ?? []), ...freshness.warnings])];
+    const visible = freshness.warnings.filter(warning => !warning.startsWith('Source dates describe'));
+    const sourceStatus = `Source status as of ${today}: latest chat ${freshness.groupMessages.latestReceivedAt ?? 'unavailable'}; feedback/log ${freshness.deliveryLog.latestDate ?? 'unavailable'}.`;
+    return { ...result, dataAsOf: today, warnings,
+      answer: `${result.answer}\n\n${sourceStatus}${visible.length ? '\n' + visible.join('\n') : ''}\nStored-source dates do not prove complete synchronization.` };
+  }
+
+  private async answerDetailedRaw(question: string, today: string, history: readonly string[] = []): Promise<OwnerAnswer> {
     const { db, localModel, provider } = this.options;
     const preview = /^\s*preview\s*:[ \t]?([\s\S]*)$/i.exec(question);
     if (preview) {
       if (!preview[1].trim()) return { mode: 'preview', answer: 'Paste the original staff update after “Preview:”.' };
       return previewGroupUpdate(db, preview[1], today);
     }
+
+    const evidence = answerEvidenceQuestion({ db, today }, question, history);
+    if (evidence) return evidence;
+
+    if (isStaffInstruction(question)) return previewGroupUpdate(db, question, today);
 
     let mode = 'local-tools';
     if (localModel) {
@@ -357,7 +395,7 @@ export class GroupAssistant {
         await sender.sendMessage(groupJid, formatGroupSummary(result, today));
       }
 
-      const caption = `📋 Delivery sheet for ${date} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
+      const caption = `${assistedReviewEnabled(db) ? 'DRAFT — review required. ' : ''}📋 Delivery sheet for ${date} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
         (sheet.manual.length > 0 ? `, ${sheet.manual.length} manual (see Procurement tab)` : '');
       if (sender.sendDocument) {
         const sent = await sender.sendDocument(groupJid, outPath, caption);

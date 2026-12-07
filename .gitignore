@@ -28,3 +28,7 @@ desktop.ini
 *.db-*
 release/
 data/*.lock
+
+# Private local AI runtime reports, examples, and model benchmark output.
+.local-ai/
+sandbox/owner-agent-import/

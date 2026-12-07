@@ -1,0 +1,18 @@
+[
+  {
+    "id": "example-hold-001",
+    "groupId": "synthetic-hold-family-001",
+    "context": {
+      "shopDate": "2026-12-07",
+      "timezone": "Asia/Kolkata",
+      "previousQuestions": []
+    },
+    "question": "Hold Fictional Customer Alpha",
+    "expected": { "action": "preview", "calls": [] },
+    "reviewedBy": "",
+    "reviewedAt": "",
+    "deidentified": false,
+    "approved": false,
+    "sourceRefs": ["synthetic-template-not-a-customer"]
+  }
+]

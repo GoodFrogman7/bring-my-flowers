@@ -9,6 +9,7 @@ import { autoRenewDueSubscriptions, flagDormantForReview } from '../business/ren
 import { todayIST, addDays, BUSINESS_TZ, cronFor } from '../business/dates';
 import { envFlag } from '../utils/config';
 import logger from '../utils/logger';
+import { assistedReviewEnabled } from '../business/preparation';
 
 export interface GroupUpdatesOptions {
   db: BusinessDb;
@@ -102,8 +103,9 @@ export class GroupUpdatesScheduler {
   async runOnce(): Promise<BusinessOpsRunResult> {
     const { db, sender, groupJid, ollama, delSheetDir, ownerDm } = this.options;
     const paused = this.options.groupPostingPaused ?? GROUP_POSTING_PAUSED;
-    const groupSheetSend = Boolean(sender && groupJid) && groupSheetSendEnabled(process.env, paused);
-    const groupSummary = Boolean(sender && groupJid) && groupNightlySummaryEnabled(process.env, paused);
+    const assisted = assistedReviewEnabled(db);
+    const groupSheetSend = !assisted && Boolean(sender && groupJid) && groupSheetSendEnabled(process.env, paused);
+    const groupSummary = !assisted && Boolean(sender && groupJid) && groupNightlySummaryEnabled(process.env, paused);
     const today = this.today();
     const tomorrow = addDays(today, 1);
 
@@ -111,7 +113,7 @@ export class GroupUpdatesScheduler {
 
     // Customers almost never text "renew", so due subscriptions are extended
     // here. Without this they silently drop off the sheet when a cycle ends.
-    const renewal = autoRenewDueSubscriptions(db, today);
+    const renewal = assisted ? { renewed: [], flagged: [] } : autoRenewDueSubscriptions(db, today);
     if (renewal.flagged.length > 0) {
       const newlyFlagged = flagDormantForReview(db, renewal.flagged, new Date().toISOString());
       logger.warn(
@@ -123,7 +125,7 @@ export class GroupUpdatesScheduler {
     const outPath = `${delSheetDir ?? './data'}/del-sheet-${tomorrow}.xlsx`;
     const sheet = writeDelSheetDetailed(db, tomorrow, outPath);
 
-    const caption = `Delivery sheet for ${tomorrow} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
+    const caption = `${assisted ? 'DRAFT — review required. ' : ''}Delivery sheet for ${tomorrow} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
       (sheet.manual.length > 0 ? `, ${sheet.manual.length} manual (see Procurement tab)` : '');
 
     if (sender && groupJid && groupSummary) {
@@ -139,7 +141,7 @@ export class GroupUpdatesScheduler {
       }
     }
 
-    const dmOwners = sender && ownerSheetDmEnabled() ? (ownerDm ?? []) : [];
+    const dmOwners = !assisted && sender && ownerSheetDmEnabled() ? (ownerDm ?? []) : [];
     if (sender?.sendDocument) {
       for (const owner of dmOwners) {
         const sent = await sender.sendDocument(owner, outPath, caption);
