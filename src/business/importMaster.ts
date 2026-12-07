@@ -190,6 +190,13 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
   const run = db.transaction(() => {
+    // This importer rebuilds identities and schedules. Reviewed changes refer
+    // to those exact records, so a later baseline must be reconciled separately.
+    const protectedTables = ['assisted_operations','delivery_proposals','group_corrections','sheet_versions'];
+    if (protectedTables.some(table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
+        && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+      throw new Error('Master replacement is blocked because reviewed operations exist or preparation decisions, audit history or saved finals must be preserved. Import into a separate candidate database and reconcile its baseline before adopting it.');
+    }
     // Children before parents, for the foreign keys.
     for (const table of ['deliveries', 'cycles', 'restrictions', 'subscriptions', 'one_time_orders', 'customers']) {
       db.prepare(`DELETE FROM ${table}`).run();

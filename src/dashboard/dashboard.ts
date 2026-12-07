@@ -26,6 +26,7 @@ import logger from '../utils/logger';
 import { PREPARE_HTML } from './preparePage';
 import { assistedReviewEnabled, enableAssistedReview, stageDeliveryProposals, decideProposal, preparationSnapshot, finalizeSheet, validDate } from '../business/preparation';
 import { getSourceFreshness } from '../business/deliveryEvidence';
+import { previewOperation, applyOperation, listOperations } from '../business/assistedOperations';
 
 /**
  * Owner console: deliveries, pending collections, the manual-review queue,
@@ -257,6 +258,74 @@ export function startDashboard(options: DashboardOptions): http.Server {
       decideProposal(db, Number(req.params.id), req.body, today());
       res.json({ saved: true });
     } catch (error) { sendError(res, 409, (error as Error).message); }
+  });
+  app.post('/api/preparation/operations/preview', (req, res) => {
+    if (!assistedReviewEnabled(db)) return sendError(res, 409, 'Enable assisted review first');
+    try { res.json(previewOperation(db, req.body, today())); }
+    catch (error) { sendError(res, 400, (error as Error).message); }
+  });
+  app.post('/api/preparation/operations/apply', (req, res) => {
+    if (!assistedReviewEnabled(db)) return sendError(res, 409, 'Enable assisted review first');
+    try { res.json(applyOperation(db, req.body, today())); }
+    catch (error) { sendError(res, 409, (error as Error).message); }
+  });
+  app.get('/api/preparation/operations', (req, res) => {
+    if (!assistedReviewEnabled(db)) return sendError(res, 409, 'Enable assisted review first');
+    try { res.json({ operations: listOperations(db, req.query.date === undefined ? undefined : validDate(req.query.date)) }); }
+    catch (error) { sendError(res, 400, (error as Error).message); }
+  });
+  // Exact matches only: ambiguous names stay visible and never select the first record.
+  app.get('/api/preparation/lookup', (req, res) => {
+    try {
+      const type = req.query.type;
+      if (typeof type !== 'string' || !['order','delivery','subscription','hold'].includes(type)) throw new Error('Choose order, delivery, subscription or hold');
+      const supplied = ['id','customerId','customerName'].filter(key => req.query[key] !== undefined);
+      if (supplied.length !== 1) throw new Error('Use exactly one record ID, customer ID or exact customer name');
+      const field = supplied[0];
+      const value = req.query[field];
+      if (typeof value !== 'string' || !value.trim() || value.trim().length > 200) throw new Error('Enter an exact identifier or name of at most 200 characters');
+      const term = value.trim();
+      const date = req.query.date === undefined ? undefined : validDate(req.query.date);
+      if (type === 'subscription' && date) throw new Error('Subscription lookup does not use a delivery date filter');
+      if (type === 'order' && field === 'customerId') throw new Error('One-time orders use their order ID or exact recipient name');
+      if (field === 'id' && type !== 'order' && (!/^[1-9]\d*$/.test(term) || !Number.isSafeInteger(Number(term)))) throw new Error('Enter a positive numeric record ID');
+      let select: string, idColumn: string, nameColumn: string, customerColumn: string;
+      const params: Array<string> = [term];
+      let dateFilter = '';
+      if (type === 'order') {
+        select = `SELECT o.id recordId,o.customer_name customerName,o.phone,o.address,o.zone,o.date bookingDate,o.delivery_date deliveryDate,
+          o.time_slot timeSlot,o.amount,o.payment_status paymentStatus,o.description,
+          details.charge_mode chargeMode,details.original_order_id originalOrderId,details.original_delivery_id originalDeliveryId,details.pickup_instructions pickupInstructions,
+          EXISTS(SELECT 1 FROM assisted_order_cancellations x WHERE x.order_id=o.id) cancelled,
+          (SELECT x.operation_id FROM assisted_order_cancellations x WHERE x.order_id=o.id) cancellationOperationId
+          FROM one_time_orders o LEFT JOIN assisted_order_details details ON details.order_id=o.id`;
+        idColumn='o.id';nameColumn='o.customer_name';customerColumn='o.id';
+        if (date) { dateFilter=' AND o.delivery_date=?';params.push(date); }
+      } else if (type === 'delivery') {
+        select = `SELECT d.id recordId,c.id customerId,COALESCE(c.name,o.customer_name,'') customerName,
+          COALESCE(c.phones,o.phone,'') phone,COALESCE(c.address,o.address,'') address,d.one_time_order_id orderId,
+          s.id subscriptionId,d.planned_date plannedDate,d.changed_date changedDate,
+          COALESCE(NULLIF(d.changed_date,''),d.planned_date) deliveryDate,d.status,d.flowers
+          FROM deliveries d LEFT JOIN cycles cy ON cy.id=d.cycle_id LEFT JOIN subscriptions s ON s.id=cy.subscription_id
+          LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN one_time_orders o ON o.id=d.one_time_order_id`;
+        idColumn='d.id';nameColumn="COALESCE(c.name,o.customer_name,'')";customerColumn='c.id';
+        if (date) { dateFilter=" AND COALESCE(NULLIF(d.changed_date,''),d.planned_date)=?";params.push(date); }
+      } else if (type === 'subscription') {
+        select = `SELECT s.id recordId,c.id customerId,c.name customerName,c.phones phone,c.address,c.zone,
+          s.package_name packageName,s.status,s.day,s.day2,s.frequency,s.time_slot timeSlot
+          FROM subscriptions s JOIN customers c ON c.id=s.customer_id`;
+        idColumn='s.id';nameColumn='c.name';customerColumn='c.id';
+      } else {
+        select = `SELECT h.id recordId,s.id subscriptionId,c.id customerId,c.name customerName,c.phones phone,
+          h.start_date startDate,h.end_date endDate,h.operation_id operationId,h.revoked_by_operation_id revokedByOperationId,h.revoked_effective_date revokedEffectiveDate
+          FROM assisted_date_holds h JOIN subscriptions s ON s.id=h.subscription_id JOIN customers c ON c.id=s.customer_id`;
+        idColumn='h.id';nameColumn='c.name';customerColumn='c.id';
+        if (date) { dateFilter=' AND h.start_date<=? AND h.end_date>=?';params.push(date,date); }
+      }
+      const predicate = field === 'id' ? `${idColumn}=?` : field === 'customerId' ? `${customerColumn}=?` : `lower(trim(${nameColumn}))=lower(?)`;
+      const rows = db.prepare(`${select} WHERE ${predicate}${dateFilter} ORDER BY ${idColumn} DESC LIMIT 26`).all(...params);
+      res.json({ type, matches: rows.slice(0,25), hasMore: rows.length > 25 });
+    } catch (error) { sendError(res, 400, (error as Error).message); }
   });
   app.post('/api/preparation/finalize', (req, res) => {
     try {

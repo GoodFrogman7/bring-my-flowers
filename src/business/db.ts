@@ -234,10 +234,63 @@ CREATE TABLE IF NOT EXISTS group_corrections (
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT ''
 );
+
+-- Human-reviewed operations. Audit rows are immutable after their transaction;
+-- retry keys may alias one operation, and source items cannot be applied twice.
+CREATE TABLE IF NOT EXISTS assisted_operations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK(kind IN ('NEW_ORDER','REPLACEMENT','CANCEL_ORDER','DATE_HOLD','REVOKE_HOLD')),
+  source_ref TEXT NOT NULL,
+  source_text TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  reviewer TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  intent_fingerprint TEXT NOT NULL,
+  preview_token TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  before_json TEXT NOT NULL,
+  after_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(source_ref,kind)
+);
+CREATE TABLE IF NOT EXISTS assisted_operation_requests (
+  request_key TEXT PRIMARY KEY,
+  operation_id INTEGER NOT NULL REFERENCES assisted_operations(id),
+  intent_fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assisted_order_details (
+  order_id TEXT PRIMARY KEY REFERENCES one_time_orders(id),
+  operation_id INTEGER NOT NULL UNIQUE REFERENCES assisted_operations(id),
+  charge_mode TEXT NOT NULL CHECK(charge_mode IN ('CHARGE','NO_CHARGE')),
+  amount_paise INTEGER NOT NULL CHECK(amount_paise>=0),
+  original_order_id TEXT REFERENCES one_time_orders(id),
+  original_delivery_id INTEGER REFERENCES deliveries(id),
+  pickup_instructions TEXT NOT NULL DEFAULT '',
+  CHECK(original_order_id IS NULL OR original_delivery_id IS NULL)
+);
+CREATE TABLE IF NOT EXISTS assisted_order_cancellations (
+  order_id TEXT PRIMARY KEY REFERENCES one_time_orders(id),
+  operation_id INTEGER NOT NULL UNIQUE REFERENCES assisted_operations(id),
+  cancelled_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assisted_date_holds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id INTEGER NOT NULL REFERENCES subscriptions(id),
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  operation_id INTEGER NOT NULL UNIQUE REFERENCES assisted_operations(id),
+  revoked_by_operation_id INTEGER REFERENCES assisted_operations(id),
+  revoked_effective_date TEXT NOT NULL DEFAULT '',
+  CHECK(start_date<=end_date)
+);
+CREATE INDEX IF NOT EXISTS idx_assisted_holds_subscription ON assisted_date_holds(subscription_id,start_date,end_date);
 `;
 
 /** Additive migrations for databases created before a column existed. */
 const MIGRATIONS = [
+  `ALTER TABLE assisted_date_holds ADD COLUMN revoked_effective_date TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE flowers ADD COLUMN class TEXT NOT NULL DEFAULT 'SEASONAL'`,
   `ALTER TABLE group_messages ADD COLUMN external_message_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE group_messages ADD COLUMN reply_to_external_id TEXT NOT NULL DEFAULT ''`,

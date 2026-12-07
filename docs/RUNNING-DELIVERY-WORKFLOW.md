@@ -39,7 +39,7 @@ Assisted review is a database setting, not an environment variable. Confirm `/ap
 3. **Approve the current baseline.** Cover active/held/closed subscriptions, cycle balances, future dates, one-time orders, replacements, cancellations, quantities, addresses, slots, collection rules and flower restrictions. Record sources and exceptions. A current approved master plus reviewed changes can supply this baseline even when a particular historical final sheet cannot be recovered.
 4. **Resolve identities and chronology before applying instructions.** Keep unmatchable, ambiguous, date-qualified and quoted cases in review. HDTNP means “hold did not pay”; a collection reminder alone is not a hold. Conditional handover and owner-clearance instructions cannot be closed as ordinary notes.
 5. **Give the legacy backlog an explicit disposition.** Review resolution now requires a reason and checked source reference and atomically appends the original message/log and decision to `group_corrections`. It does not apply a customer correction; pending assisted proposals must be resolved through Prepare. The Review screen returns 100 items at a time. The owner records the actual resolution and any replacement instruction before closing each relevant item. Identical retries retain the first audit record; changed retries are rejected. A bulk cutoff/archive workflow with evidence is not implemented. Do not mark 1,914 items resolved simply to make Finalize available.
-6. **Handle unsupported changes separately.** Prepare currently confirms HOLD, RESUME, SKIP, RESCHEDULE and NOTE. It explicitly rejects incomplete/new-order creation through that decision form. Establish a reviewed entry/import path for those records and finite date intervals; do not disguise them as notes or remove their review obligations.
+6. **Use the explicit entry tools for orders and intervals.** Prepare supports reviewed new one-time orders, linked replacements, one-time order cancellations, inclusive dated subscription holds and hold revocation, alongside the existing HOLD, RESUME, SKIP, RESCHEDULE and NOTE decisions. Use the dedicated form for these changes rather than disguising them as notes. A saved operation does not silently dismiss another message or review obligation.
 
 `scripts/import-master.ts` is not a harmless refresh: `importMaster` deletes and rebuilds core business tables, and can label past planned dates `DELIVERED` using its import cutoff. `scripts/import-feedback.ts` writes raw history and can replace rows with the same source key. Use either only on a backed-up candidate after checking mappings, dates and before/after results. Neither command establishes independent receipt or delivery proof.
 
@@ -48,10 +48,34 @@ Assisted review is a database setting, not an environment variable. Confirm `/ap
 1. Check the selected date, source coverage and intake status. In listener mode verify `linked`, `whatsappConnected` and `updatesGroupConfigured` are all true. In dashboard mode record the messages/files manually collected through the cutoff. A healthy dashboard alone is insufficient.
 2. Preserve each new instruction with source, original timestamp, reply context and intended effective date. Do not paste the entire rendered WhatsApp capture as live instructions. Its validator deliberately sets `autoStagingEligible: false` and retains unknown quote boundaries.
 3. Open **Prepare sheet**, select the date, and stage the saved updates. In assisted mode the processing run stages proposals and writes a draft; automatic renewal and automatic distribution are disabled. Check customer, action, date and decision reason on every proposal. An Ignore decision requires a real resolution or superseding source, not just a desire to clear the queue.
-4. Pooja checks rows, quantities, substitutions, routes/slots, replacements, pickups and payment conditions. Resolve ambiguous identities and all applicable reviews. Verify one-time orders separately until their reviewed entry path is complete.
+4. Pooja checks rows, quantities, substitutions, routes/slots, replacements, pickups and payment conditions. Use the reviewed entry tools below for new orders and corrections. Resolve ambiguous identities and all applicable reviews; preserve the operation ID in the related review decision.
 5. Finalize only the reviewed snapshot. The server rejects stale tokens, pending instructions, unprocessed messages and unresolved legacy reviews. It stores a numbered workbook in `sheet_versions`; download that version through Prepare. A later change requires review and a new version. Ordinary `/api/sheet` downloads are not a substitute for this finalization step.
 6. The owner controls distribution and identifies the version staff should use. Group posting remains hard-paused in `src/bot/groupSilence.ts`; changing an environment flag cannot resume it. The scheduler does not automatically distribute an assisted final version. Keep any future distribution change separate from data reconciliation and test it explicitly.
 7. After the run, collect actual outcomes separately: service date/order ID, delivered/returned/skipped status, driver, time and supporting source; receipt amount/method/reference and cash handover; replacement/collection follow-up. Preserve differences from the plan. Recorded status, an imported row, “received” text and a final plan are not interchangeable proof.
+
+## Enter an order or correction
+
+Open `/prepare` in the intended isolated preview or operating candidate. The banner identifies the preview. Select a tool, find the exact record using its ID or exact customer name, and check the displayed phone/address and dates before using that record. A name match is a candidate, not an approved identity. Multiple matches must remain separate.
+
+Every change needs the original instruction, a source reference, reviewer name and decision reason. Use a stable source reference such as `whatsapp:<message-id>#item-1`; separate items within the same message need distinct item suffixes. Reusing the same source and kind with conflicting details is rejected. Identical retries return the original operation instead of creating another order. Preview the before/after state, then confirm. A changed target or edited input requires a fresh preview.
+
+| Tool | Required decision | Result and limits |
+|---|---|---|
+| New order | Recipient, phone, address, zone, booking and delivery dates, time slot, product and explicit price or no-charge decision | Creates a separately identified one-time order. Reviewed orders booked for delivery the same day appear in the delivery sheet. A charge remains pending; no receipt or completion is inferred. Creating a recurring subscription is a separate baseline task. |
+| Replacement | Exact original order **or** delivery ID, replacement date/slot, product, pickup instructions and explicit charge/no-charge decision | Creates a linked replacement without overwriting the original. Pickup details remain on the delivery entry. It does not refund or mark the original delivered. |
+| Cancel order | Exact one-time order ID and cancellation evidence | Suppresses dispatch while retaining the original order and payment state. Recorded delivery/outcome conflicts require separate reconciliation. Subscription closure and retrospective corrections are not this tool. |
+| Dated hold | Exact subscription ID and inclusive start/end dates with explicit years | Suppresses planned subscription rows within that interval. It preserves delivered rows, global subscription status, dates, cycle balances and renewal state. There is no automatic credit, extension or catch-up delivery. |
+| Revoke dated hold | Exact hold ID and corrected instruction | Ends that interval's suppression from business today onward; earlier held dates stay held. Expired intervals cannot be revoked. It does not clear another interval or an independent indefinite HOLD. |
+
+Past operational changes stay in historical reconciliation instead of being replayed today. When a finite WhatsApp proposal remains pending, first save its correctly dated operation if still applicable, then record the operation ID and actual resolution in the proposal decision. Ignoring an item without an established resolution still leaves the underlying business question unanswered.
+
+Applied operations appear in the review ledger. They invalidate previously reviewed draft tokens even when today's visible rows are unchanged, for example when a future hold is added. Saved final workbooks include a reviewed-change register, and old final bytes stay immutable. Unsaved form entries are not included in a final sheet.
+
+The same original/date/product/charge replacement cannot be created again under another reminder's source reference. Check the existing replacement before entering a reminder. A change of slot or pickup instruction is a correction to review, not a reason to create a duplicate. Correcting an unfulfilled replacement can use a reviewed cancellation followed by a new, separately sourced replacement; outcomes already recorded require historical reconciliation.
+
+The Master importer is a rebuild tool. After operations, preparation proposals, correction audits or saved finals exist, it refuses to replace their underlying records. Load a proposed replacement baseline into a separate candidate database and reconcile it; never delete the review ledger to bypass this guard.
+
+See [POOJA-REVIEW-HANDOFF.md](POOJA-REVIEW-HANDOFF.md) for the prepared private case workbook. Its historical cases require decisions; it is not an import file or a final delivery plan.
 
 ## Commands and acceptance checks
 
@@ -79,7 +103,7 @@ npm test -- --run
 npm run ai:evaluate
 ```
 
-The evaluation uses synthetic records and the real local model, checks unchanged database state and zero outbound attempts, and writes a private report. It is not a comparison to the current staff sheet. The subsequent deterministic fixes passed the build and 663 tests in 41 files. The readiness audit reran the metadata doctor; the earlier 10/10 real-model acceptance remains a separately dated result. See [LOCAL-AI-VALIDATION.md](LOCAL-AI-VALIDATION.md).
+The evaluation uses synthetic records and the real local model, checks unchanged database state and zero outbound attempts, and writes a private report. It is not a comparison to the current staff sheet. The subsequent deterministic tools passed the build and 726 tests in 45 files. The readiness audit reran the metadata doctor; the earlier 10/10 real-model acceptance remains a separately dated result. See [LOCAL-AI-VALIDATION.md](LOCAL-AI-VALIDATION.md).
 
 Accept the first operating day only when:
 

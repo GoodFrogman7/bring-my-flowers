@@ -50,6 +50,13 @@ export function dueRows(db: BusinessDb, date: string): DelSheetRow[] {
 }
 
 function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRecipe>, flowers: FlowerRow[]): DelSheetRow[] {
+  // Read-only owner lookups can use a pre-migration database. New review tables
+  // are optional here; the comparator/assistant must never migrate that source.
+  const tableExists = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const hasHolds = tableExists('assisted_date_holds');
+  const hasReviewedOrders = tableExists('assisted_order_details');
+  const hasCancellations = tableExists('assisted_order_cancellations');
+  const holdRevocationDate = hasHolds && (db.prepare('PRAGMA table_info(assisted_date_holds)').all() as Array<{name:string}>).some(c => c.name === 'revoked_effective_date');
   interface SubDue {
     id: string; name: string; phones: string; address: string; zone: string;
     day: string; time_slot: string; pack_amount: number; per_delivery_revenue: number;
@@ -68,6 +75,11 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     WHERE s.status = 'ACTIVE'
       AND d.status IN ('PLANNED', 'DELIVERED')
       AND COALESCE(NULLIF(d.changed_date, ''), d.planned_date) = ?
+      ${hasHolds ? `AND (d.status='DELIVERED' OR NOT EXISTS (
+        SELECT 1 FROM assisted_date_holds h WHERE h.subscription_id=s.id
+          AND COALESCE(NULLIF(d.changed_date,''),d.planned_date) BETWEEN h.start_date AND h.end_date
+          AND (h.revoked_by_operation_id IS NULL ${holdRevocationDate ? "OR h.revoked_effective_date='' OR COALESCE(NULLIF(d.changed_date,''),d.planned_date)<h.revoked_effective_date" : ''})
+      ))` : ''}
     ORDER BY c.zone, s.time_slot, c.name
   `).all(date) as SubDue[];
 
@@ -115,15 +127,21 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     id: string; customer_name: string; phone: string; address: string; zone: string;
     time_slot: string; amount: number; description: string; remarks: string;
     payment_status: PaymentStatus;
+    pickup_instructions: string;
+    original_order_id: string | null;
+    original_delivery_id: number | null;
   }
   const oneTimeRows = db.prepare(`
-    SELECT id, customer_name, phone, address, zone, time_slot, amount, description, remarks, payment_status
-    FROM one_time_orders
-    WHERE COALESCE(NULLIF(delivery_date, ''), date) = ?
+    SELECT o.id, o.customer_name, o.phone, o.address, o.zone, o.time_slot, o.amount, o.description, o.remarks, o.payment_status,
+      ${hasReviewedOrders ? 'r.pickup_instructions,r.original_order_id,r.original_delivery_id' : "'' AS pickup_instructions,NULL AS original_order_id,NULL AS original_delivery_id"}
+    FROM one_time_orders o
+    ${hasReviewedOrders ? 'LEFT JOIN assisted_order_details r ON r.order_id=o.id' : ''}
+    WHERE COALESCE(NULLIF(o.delivery_date, ''), o.date) = ?
       -- Booked and delivered the same day: it goes out ad hoc, never via the
-      -- sheet made the evening before (137 of 138 such Master rows, Jul–Aug).
-      AND (delivery_date = '' OR delivery_date <> date)
-    ORDER BY zone, customer_name
+      -- legacy sheet. Explicitly reviewed new orders must remain visible today.
+      AND (o.delivery_date = '' OR o.delivery_date <> o.date ${hasReviewedOrders ? 'OR r.order_id IS NOT NULL' : ''})
+      ${hasCancellations ? 'AND NOT EXISTS (SELECT 1 FROM assisted_order_cancellations x WHERE x.order_id=o.id)' : ''}
+    ORDER BY o.zone, o.customer_name
   `).all(date) as OneTimeDue[];
 
   for (const order of oneTimeRows) {
@@ -141,7 +159,9 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
       packageName: order.description || 'Bouquet',
       remarks: order.remarks,
       restriction: '',
-      extraInstruction: '',
+      extraInstruction: [order.original_order_id ? `Replacement for order ${order.original_order_id}` : '',
+        order.original_delivery_id ? `Replacement for delivery ${order.original_delivery_id}` : '',
+        order.pickup_instructions ? `Pickup: ${order.pickup_instructions}` : ''].filter(Boolean).join(' | '),
       statusString: deliveryStatusString(1, 0, order.payment_status, collect),
       preFlowers: [],
       collect: collect || '',

@@ -9,6 +9,8 @@ import { parseFollowUpList, exactFollowUpCustomers, deliveryFollowUps, requiresD
 import { loadFlowers } from './assignment';
 import { dueRows, writeDelSheetDetailed } from './delSheet';
 import { Instruction, hasScheduleDateQualifier } from './instructions';
+import { operationSnapshot } from './assistedOperations';
+import { appendReviewedChangeSheets } from './reviewedChangeSheets';
 
 export function validDate(value: unknown): string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000') ||
@@ -125,7 +127,7 @@ export function decideProposal(db: BusinessDb, id: number, input: ProposalDecisi
       // the original message, its quoted instruction, or a proposal from an older build.
       if ([proposal.source_text, proposal.original_message_text, proposal.quoted_text, note]
         .some(source => typeof source === 'string' && unrepresentedScheduleDates(source))) {
-        throw new Error('This dated or finite schedule instruction cannot be represented by these confirmation actions. Keep it pending until the start, end and effective dates are resolved separately, then Ignore with an audited reason describing that resolution.');
+        throw new Error('This dated or finite schedule instruction cannot be represented by these confirmation actions. For a bounded hold, use the dated-hold tool with the verified subscription and inclusive start/end dates. Keep this item pending until the instruction is resolved, then Ignore with the saved operation ID or other checked resolution in the reason. Deferred restarts and past corrections need separate reconciliation.');
       }
       const customer = db.prepare('SELECT * FROM customers WHERE id=?').get(customerId) as CustomerRecord | undefined;
       if (!customer) throw new Error('Select a customer');
@@ -183,7 +185,10 @@ export function preparationSnapshot(db: BusinessDb, date: string) {
   // Workbook procurement and verbatim follow-up tabs also belong to the reviewed version.
   const flowers = loadFlowers(db).sort((a, b) => a.name.localeCompare(b.name));
   const followUps = deliveryFollowUps(db, date);
-  const token = crypto.createHash('sha256').update(JSON.stringify({date,rows,proposals,unprocessed,legacyReviewItems,flowers,followUps})).digest('hex');
+  // Future intervals and no-row changes are still part of what was reviewed.
+  // Hash the complete ledger, not the paginated recent-history display.
+  const operations = operationSnapshot(db);
+  const token = crypto.createHash('sha256').update(JSON.stringify({date,rows,proposals,unprocessed,legacyReviewItems,flowers,followUps,operations})).digest('hex');
   const versions = db.prepare('SELECT id,version,created_at,input_token FROM sheet_versions WHERE date=? ORDER BY version DESC').all(date);
   return {date,rows,proposals,pending,unprocessed:unprocessed.length,legacyReviews:legacyReviewItems.length,token,versions};
 }
@@ -209,6 +214,7 @@ export function finalizeSheet(db: BusinessDb, date: string, expectedToken: strin
       ]);
       if (wb.Sheets.Status) wb.Sheets.Status = statusSheet;
       else XLSX.utils.book_append_sheet(wb,statusSheet,'Status');
+      appendReviewedChangeSheets(db,wb);
       const bytes = XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
       return Number(db.prepare('INSERT INTO sheet_versions(date,version,created_at,input_token,rows_json,workbook) VALUES(?,?,?,?,?,?)')
         .run(date,version,new Date().toISOString(),expectedToken,JSON.stringify(snapshot.rows),bytes).lastInsertRowid);

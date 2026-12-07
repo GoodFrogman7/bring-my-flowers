@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { BusinessDb, restrictionsByCustomer } from './db';
 import { displayPhones } from './parse';
 import logger from '../utils/logger';
+import { appendReviewedChangeSheets } from './reviewedChangeSheets';
 
 /**
  * Exports the datastore as a Master-view workbook: one row per customer-cycle, in
@@ -128,6 +129,7 @@ export function writeMasterView(db: BusinessDb, outPath: string): number {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(grid), 'MASTER');
+  appendReviewedChangeSheets(db,workbook);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   XLSX.writeFile(workbook, outPath);
 
