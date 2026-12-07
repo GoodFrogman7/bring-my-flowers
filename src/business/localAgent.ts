@@ -138,11 +138,6 @@ function parsePlan(raw: unknown, question: string, history: readonly string[]): 
     // A small model can copy the shop's city from the system prompt as a zone.
     // Discard that guess. scopeLookup resolves zones that the owner actually named.
     if (typeof input.zone === 'string' && !ownerWords.some(text => mentions(text, String(input.zone)))) delete input.zone;
-    try {
-      validateLocalToolCall(tool.name, input);
-    } catch {
-      return { action: 'clarify' };
-    }
     calls.push({ name: tool.name, input });
   }
   return { action: 'lookup', calls };
@@ -328,6 +323,8 @@ export async function answerLocalQuestion(
 
   // Records stay in SQLite and the renderer. The model never writes the figures
   // shown to the owner or receives customer rows as subsequent instructions.
+  // Validate the final calls after resolving dates from the owner's own words.
+  // A small model can copy the date label "todayIST" instead of its value.
   try {
     for (const call of plan.calls) validateLocalToolCall(call.name, call.input);
   } catch {

@@ -68,6 +68,16 @@ describe('owner local agent', () => {
     expect(reply.sources?.join(' ')).toContain('2026-07-15');
   });
 
+  it('uses the stated shop date even if the model copies the prompt label as a date', async () => {
+    const model = scripted(lookup('get_deliveries', { date: 'todayIST' }));
+    const question = 'How many deliveries are due today?';
+    expect((await answerLocalQuestion(model, { db, today }, question)).sources).toEqual([`Delivery sheet · ${today}`]);
+    const followUp = await answerLocalQuestion(model, { db, today }, 'And tomorrow?', [question]);
+    expect(followUp.sources).toEqual(['Delivery sheet · 2026-07-15']);
+    const invalid = await answerLocalQuestion(model, { db, today }, 'Deliveries on 2026-02-31?');
+    expect(invalid.sources).toBeUndefined();
+  });
+
   it('discards invented dates and uses each tool’s own date default, while honoring an actual follow-up date', async () => {
     const ask = (tool: string, question: string, history?: string[]) =>
       answerLocalQuestion(scripted(lookup(tool, { date: '2040-01-01' })), { db, today }, question, history);
