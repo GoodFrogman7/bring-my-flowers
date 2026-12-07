@@ -126,7 +126,7 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
   `).all(date) as OneTimeDue[];
 
   for (const order of oneTimeRows) {
-    const paid = order.payment_status === 'COMPLETED';
+    const collect = order.payment_status === 'PENDING' && order.amount > 0 ? order.amount : 0;
     rows.push({
       id: order.id,
       name: order.customer_name,
@@ -141,9 +141,9 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
       remarks: order.remarks,
       restriction: '',
       extraInstruction: '',
-      statusString: `1  del of this cycle   -  0-cycles pmnt   ${paid ? 'Completed' : 'Pending'} - Collect ${paid ? 0 : order.amount}`,
+      statusString: deliveryStatusString(1, 0, order.payment_status, collect),
       preFlowers: [],
-      collect: paid ? '' : order.amount,
+      collect: collect || '',
       // Bouquets are bespoke, so they are always assigned by hand.
       assigned: [],
       manualReason: 'one-time bouquet (bespoke)'

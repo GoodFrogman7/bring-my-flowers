@@ -298,4 +298,14 @@ describe('feedback import + delivery sheet', () => {
                 VALUES ('B77002', 'Legacy', '2026-07-06', 900, 'PENDING')`).run();
     expect(dueRows(db, '2026-07-06').map(r => r.id)).toEqual(['B77002']);
   });
+
+  it('counts only pending bouquet payments toward the delivery sheet collection total', () => {
+    const add = db.prepare('INSERT INTO one_time_orders (id, date, amount, payment_status) VALUES (?, ?, ?, ?)');
+    for (const status of ['COMPLETED', 'COMPLIMENTARY', 'IN_PROCESS', 'CANCELLED', 'PENDING']) {
+      add.run(status, '2026-07-06', 100, status);
+    }
+    const rows = dueRows(db, '2026-07-06');
+    expect(rows.reduce((sum, row) => sum + (row.collect || 0), 0)).toBe(100);
+    expect(rows.find(row => row.id === 'COMPLIMENTARY')?.statusString).toContain('Complimentary - Collect 0');
+  });
 });
