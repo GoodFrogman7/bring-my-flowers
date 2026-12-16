@@ -3,7 +3,8 @@ DAYLIST  |  Your local dispatch assistant
 1. Unzip to a folder on your computer, outside cloud sync.
 2. Double-click Open Daylist.cmd on Windows. Keep the terminal open. Press
    Ctrl+C there to stop the local model service when finished.
-   Or just open Daylist.html in your browser for the offline version.
+   Use Node 24 (or 22.13+) for saved workspaces. No AI model required.
+   Daylist.html by itself has import and review tools, but no workspaces.
 
 One-minute trial
 - Try examples: choose flowers, meals or milk. All names are fictional.
@@ -13,7 +14,13 @@ One-minute trial
   changes automatically. Verify the date and customer before deciding.
 
 Your own list
-- New workday > business name and delivery date > Type a stop.
+- New workday > business name and delivery date > Import spreadsheet.
+  Use a trusted, one-day route, not a master list. No date filtering.
+  Pick the Excel tab and the row with the headings. Match the ID and name
+  columns and check the preview. Collect is rupees due on this run only.
+  Check Remember to suggest these choices for the same layout next time.
+  Use these rows > Open workday. The source file never changes.
+- You can also use Type a stop.
   Or paste columns from Excel with their headers: ID and Name; optionally
   Zone, Time Slot and Collect. Use aliases. Example:
   ID | Name | Zone | Time Slot | Collect
@@ -22,9 +29,19 @@ Your own list
 - Click Open workday. Add a staff note, e.g. "Aaj #A01 mat bhejna".
 - Review the checks. Correct the real schedule separately. Do not dispatch
   from this tool or use a message as a payment receipt.
-- Save day downloads a PRIVATE, unencrypted JSON file. Opening a new day
-  or reloading loses unsaved work. Open day resumes your saved copy.
-  Only the counts summary excludes names and messages. Printouts are private.
+
+Returning tomorrow
+- Save to this PC keeps a working copy. Click again after changes. Use
+  Workspaces to reopen a date; New workday for another date or business.
+  Examples cannot be saved as business workspaces.
+- Owner rules: add a standing instruction for a type of review. Save with
+  owner approval. Ask "Our rules" or look at a matching review. Clear a
+  field and save again to remove a rule. A decision is not a standing rule.
+- Export day downloads a PRIVATE file containing the route, updates and
+  decisions, not business rules. Open file resumes a separate copy.
+- Both the workspace and exports are unencrypted. Anyone using this account
+  can access them. Keep them outside cloud sync. Only the counts summary
+  excludes names and messages. Printouts are private.
 
 Local tools need a modern browser only. For extra language help the Windows
 launcher uses Node 22/24 and Ollama with installed local weights, such as

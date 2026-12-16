@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdtemp,unlink,rmdir} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -16,8 +16,10 @@ assert.ok(html.includes("script-src 'sha256-"+hash+"'"));
 assert.ok(html.includes("connect-src 'none'"));
 assert.ok(html.includes('data-local="off"'));
 assert.doesNotMatch(html,/<(?:img|script|link|iframe)\b[^>]*(?:src|href)=|https?:\/\/|localStorage|indexedDB|sendBeacon|WebSocket/i);
+const storage=await mkdtemp(resolve(tmpdir(),'daylist-check-'));
+async function launch(test) {
 const child=spawn(process.execPath,[resolve(path,'daylist.cjs'),'--tools-only'],{
-  cwd:tmpdir(),stdio:['ignore','pipe','inherit'],windowsHide:true
+  cwd:tmpdir(),stdio:['ignore','pipe','inherit'],windowsHide:true,env:{...process.env,DAYLIST_TEST_DIR:storage}
 });
 const timeout=setTimeout(()=>child.kill(),12000);
 try{
@@ -32,7 +34,8 @@ try{
   });
   const page=await fetch(url);
   assert.equal(page.status,200);
-  assert.ok((await page.text()).includes("connect-src 'self'"));
+  const content=await page.text();
+  assert.ok(content.includes("connect-src 'self'"));
   assert.equal((await fetch(url+'/status').then(r=>r.json())).model,null);
   for(const route of ['/plan','/triage']){
     const post=origin=>fetch(url+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'});
@@ -40,8 +43,88 @@ try{
     assert.equal((await post(url)).status,503);
   }
   assert.equal((await fetch(url+'/.env')).status,404);
-  console.log('Daylist: verified offline script hash, no external assets, loopback-only tools mode, no model dependency and rejected cross-site requests.');
+  if(!content.includes('data-storage="on"')){
+    assert.ok(!process.getBuiltinModule?.('node:sqlite'));
+    console.log('Workspaces unavailable: run this gate on Node 22.13+ or 24 for the storage tests.');
+    return;
+  }
+  const post=async(body,status=200,origin=url)=>{
+    const reply=await fetch(url+'/workspace',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.equal(reply.status,status);
+    return reply.json();
+  };
+  await post({action:'list'},403,'https://unrelated.invalid');
+  assert.equal((await fetch(url+'/workspace')).status,404);
+  await test(post);
 }finally{
   clearTimeout(timeout);
   if(child.exitCode===null&&!child.signalCode){const stopped=once(child,'exit');child.kill();await stopped;}
+}
+}
+
+const date='2026-12-18';
+const makeDay=(shop,alias)=>({
+  format:'daylist-1',sample:false,input:{shop,date,roster:'ID|Name\n007|'+alias,updates:'#007 skip'},
+  decisions:[{index:0,source:'#007 skip',outcome:'edit',reason:alias+' confirmed'}]
+});
+const first=makeDay('Kitchen','Bee'), second=makeDay('Dairy','Oak');
+const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
+const create={action:'save',id:null,version:0,update:false};
+const list={action:'list'};
+let a,b;
+try {
+  await launch(async post=>{
+    assert.deepEqual(await post(list),{shops:[]});
+    await post({...create,day:{...first,sample:true}},400);
+    await post({...create,day:first,layout:{...layout,columns:[0,0,-1,-1,-1]}},400);
+    await post({...create,day:{...first,decisions:[{...first.decisions[0],source:'wrong'}]}},400);
+    a=await post({...create,day:first,layout});
+    b=await post({...create,day:second});
+    const approve={...a,action:'approve',name:first.input.shop,notes:{Payment:'Check the bank reference.'}};
+    await post(approve,400);
+    await post({...approve,confirmed:true,notes:{send:'paid'}},400);
+    await post({...approve,name:'Dairy',confirmed:true},409);
+    a.version=(await post({...approve,confirmed:true})).version;
+    await post({...approve,confirmed:true},409);
+    assert.notEqual(a.id,b.id);
+    await post({...create,day:makeDay('  KITCHEN ','Other')},409);
+    await post({...create,...a,update:true,day:second},409);
+    await post({...create,...a,day:first},409);
+    await post({...create,...a,update:true,day:makeDay('Kitchen','Other')},409);
+    const index=await post(list);
+    assert.equal(index.shops.length,2);
+    assert.doesNotMatch(JSON.stringify(index),/Bee|Oak|#007|confirmed|skip|bank reference/);
+  });
+  await launch(async post=>{
+    const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
+    const rules=(shop,name)=>post({...shop,name,action:'rules'});
+    assert.deepEqual((await rules(a,'Kitchen')).notes,{Payment:'Check the bank reference.'});
+    assert.deepEqual((await rules(b,'Dairy')).notes,{});
+    const change=async notes=>{
+      const reply=await post({...a,name:'Kitchen',action:'approve',notes,confirmed:true});
+      a.version=reply.version;
+      assert.deepEqual((await rules(a,'Kitchen')).notes,notes);
+    };
+    await change({Payment:'Ask the owner to verify.'});
+    await change({});
+    assert.deepEqual(await read(a),{...a,day:first,layout});
+    assert.deepEqual(await read(b),{...b,day:second,layout:null});
+    const updated={...first,decisions:[]};
+    const next=await post({...create,...a,update:true,day:updated});
+    await post({...create,...a,update:true,day:first},409);
+    assert.deepEqual((await read(a)).day,updated);
+    const tomorrow='2026-12-19';
+    const newDay={...first,input:{...first.input,date:tomorrow}};
+    await post({...create,...next,day:newDay});
+    assert.deepEqual((await read(a,tomorrow)).day,newDay);
+    assert.deepEqual((await read(a)).day,updated);
+    await post({action:'open',id:b.id,date:tomorrow},404);
+    assert.deepEqual(await read(b),{...b,day:second,layout:null});
+    assert.deepEqual((await post(list)).shops.find(shop=>shop.id===a.id).dates,[tomorrow,date]);
+    console.log('Workspaces: verified two shops with ID 007, restart, decisions, dates, column preferences, rule approval, corrections, removal, stale writes and cross-origin rejection.');
+  });
+  console.log('Daylist: verified offline script hash, no external assets and loopback-only tools without a model.');
+}finally{
+  await unlink(resolve(storage,'workspaces.db')).catch(e=>{ if(e.code!=='ENOENT') throw e; });
+  await rmdir(storage);
 }

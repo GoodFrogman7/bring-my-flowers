@@ -2,6 +2,8 @@
 
 **Start here: [Daylist](docs/DAYLIST.md)** is the local assistant for a day's delivery work. Try a fictional florist, dairy or meal route; ask what to check first, trace an update to a row, and prepare a handoff. No account, hosted inference or customer messages. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for optional on-device AI. Developers with dependencies installed: `npm run daylist`.
 
+Use **New workday → Import spreadsheet** to match a one-day Excel, CSV or TSV route. The launcher (Node 24 or 22.13+) also offers **Save to this PC**, separate workspaces and owner-approved review instructions. The local database is unencrypted; protect the OS account. See [the setup and limitations](docs/DAYLIST.md).
+
 The separate owner console models flower subscriptions on SQLite. It can look up deliveries, balances and shop policies and review updates. Other entry points include legacy messaging integrations. Do **not** use those networked modes for a local-only Daylist pilot.
 
 ## Current private preview

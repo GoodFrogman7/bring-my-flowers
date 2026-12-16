@@ -24,7 +24,8 @@ function nonemptyLines(raw: string, limit: number) {
 /** Review only the named columns of a de-identified, one-day roster. Fail closed on
  * multiline cells, inconsistent widths and extra data such as delivery addresses. */
 export function parseStops(raw: string): Stop[] {
-  const [header, ...rows] = nonemptyLines(raw, 1502);
+  const [header, ...rows] = nonemptyLines(raw, 2000);
+  if (rows.length > 1500) throw Error('Split the route into lists of up to 1,500 stops.');
   if (!header || !rows.length) throw Error('Include the ID and Name headers and at least one stop.');
   const delimiter = header.value.includes('\t') ? '\t' : '|';
   const split = (line: string) => line.split(delimiter).map(s => s.trim());

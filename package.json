@@ -66,6 +66,7 @@
     "body-parser": "^2.2.1",
     "dotenv": "^16.4.1",
     "express": "^5.2.1",
+    "fflate": "0.8.3",
     "googleapis": "^170.0.0",
     "node-cron": "^3.0.3",
     "node-fetch": "^2.7.0",
@@ -79,6 +80,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@xmldom/xmldom": "0.9.12",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20.11.5",
     "@types/node-cron": "^3.0.11",

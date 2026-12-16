@@ -1,4 +1,4 @@
-import type { Check, Decision, dispatchCheck, Stop } from './dispatchCheck';
+import type { CaseKind, Check, Decision, dispatchCheck, Stop } from './dispatchCheck';
 import {addDays, todayIST} from './dates';
 
 /** The planner never sees the roster. Its vocabulary is deliberately read-only. */
@@ -59,7 +59,7 @@ export function followUp(item: Check, date: string) {
   return 'What should the team do for '+label+' on '+date+'? Check the original message thread.';
 }
 
-export const priority = ['Identity','Payment','Hold / skip','Unclear','Change'];
+export const priority:CaseKind[] = ['Identity','Payment','Hold / skip','Unclear','Change'];
 
 export const triageSchema = {
   type:'object', additionalProperties:false, required:['topic','quote'],
@@ -92,7 +92,7 @@ export function validatedHint(note:string,plan:unknown) {
   return {topic,quote,question:questions.get(topic)!};
 }
 
-function listedPaise(value: string): number | null {
+export function listedPaise(value: string): number | null {
   const amount = value.replace(/^(?:₹|rs\.?|inr)\s*/i,'');
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(amount)) return null;
   const [whole,fraction=''] = amount.replace(/,/g,'').split('.');

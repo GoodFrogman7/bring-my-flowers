@@ -1,9 +1,11 @@
-/** Portable launcher. No .env, database, website assets or WhatsApp client. */
+/** Portable launcher. No .env, legacy business database or WhatsApp client. */
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {spawn, spawnSync, ChildProcess} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {homedir} from 'node:os';
+import {supportsWorkspaces,workspaceStore} from './daylistStore';
 import {AddressInfo} from 'node:net';
 import {LocalOllama} from '../src/llm/localOllama';
 import {intentPrompt, intentSchema, parsePlan, triagePrompt, triageSchema, validatedHint} from '../src/business/dayAgent';
@@ -59,7 +61,10 @@ async function startModel() {
 }
 
 async function main() {
+  const testDir=process.argv.includes('--tools-only') && process.env.DAYLIST_TEST_DIR;
+  const workspace=workspaceStore(testDir || join(homedir(),'.daylist'));
   const html=readFileSync(join(__dirname,'Daylist.html'),'utf8')
+    .replace('data-storage="off"',supportsWorkspaces ? 'data-storage="on"' : 'data-storage="off"')
     .replace("connect-src 'none'","connect-src 'self'").replace('data-local="off"','data-local="on"');
   const server=createServer(async(req,res)=>{
     const origin='http://'+host+':'+(server.address() as AddressInfo).port;
@@ -76,8 +81,21 @@ async function main() {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
     }
     if(req.method==='GET' && req.url==='/status') return end(200,{model:model?.model??null});
-    if(req.method!=='POST' || !['/plan','/triage'].includes(req.url??'')) return end(404);
+    if(req.method!=='POST' || !['/plan','/triage','/workspace'].includes(req.url??'')) return end(404);
     if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') return end(403);
+    if(req.url==='/workspace') {
+      if(!supportsWorkspaces) return end(503);
+      try {
+        let raw='';
+        req.setEncoding('utf8');
+        for await (const chunk of req) {
+          raw+=chunk;
+          if (raw.length>4000000) return end(413);
+        }
+        const reply=workspace(JSON.parse(raw));
+        return end(reply.status,reply.data);
+      }catch { return end(400); }
+    }
     if(!model || busy) return end(503);
     const local=model;
     try {

@@ -23,7 +23,7 @@ const server = await rolldown({input:'scripts/daylist.ts', platform:'node',exter
 try {
   await server.write({format:'cjs',file:'release/Daylist/daylist.cjs'});
 } finally { await server.close(); }
-const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conversions/LICENSE.md'];
+const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conversions/LICENSE.md','fflate/LICENSE'];
 const notices = await Promise.all(licenses.map(async name => name+'\n'+await readFile('node_modules/'+name,'utf8')));
 notices.push('tr46 0.0.3 · MIT · Sebastian Mayr\n'+notices[1].slice(notices[1].indexOf('Permission is hereby granted')));
 await writeFile('release/Daylist/NOTICE.txt', notices.join('\n\n'));

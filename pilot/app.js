@@ -1,6 +1,9 @@
 import { dispatchCheck, parseStops, reviewCounts } from '../src/business/dispatchCheck';
 import { todayIST, addDays } from '../src/business/dates';
 import { askDay, followUp, priority } from '../src/business/dayAgent';
+import { readSnapshot } from '../src/business/daySnapshot';
+import { asksForRules, describeRules } from '../src/business/dayRules';
+import { setupImport } from './import';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls = '') => {
@@ -35,23 +38,19 @@ const samples = [example,{
 const decisions = new Map();
 let view = 'ask', previousRow, model = null, generation = 0;
 let input, result, selected, sample;
+const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
+const storage=canPlan && document.documentElement.dataset.storage==='on';
+let active=null, draftShop=null, draftLayout=null, dirty=false;
 const stats = () => reviewCounts(result, decisions, sample);
 const tag = kind => 'badge ' + (kind === 'Hold / skip' || kind === 'Payment' ? 'flag' : 'neutral');
 const ref = check => check.line === null ? 'Source list' : 'Staff update · line ' + check.line;
-function begin(data, isSample, restored = []) {
-  const next = dispatchCheck(data.roster, data.updates);
-  if (!Array.isArray(restored) || restored.length > next.cases.length) throw Error('Invalid decisions.');
-  const prior = new Map();
-  for (const item of restored) {
-    if (!Number.isInteger(item.index) || !next.cases[item.index] || prior.has(item.index) ||
-        !['edit','unchanged'].includes(item.outcome) || typeof item.reason !== 'string' ||
-        !item.reason.trim() || item.reason.length > 200 ||
-        item.source !== next.cases[item.index].source) throw Error('The saved decision no longer matches its source.');
-    prior.set(item.index, {outcome:item.outcome,reason:item.reason});
-  }
-  input = data;
+function begin(data, isSample, restored = [], workspace=null, changed=!isSample) {
+  const {saved,result:next,prior}=readSnapshot({format:'daylist-1',sample:isSample,input:data,decisions:restored});
+  input = saved.input;
   result = next;
   sample = isSample;
+  active = sample ? null : workspace;
+  draftShop = draftLayout = null;
   decisions.clear();
   prior.forEach((value,i)=>decisions.set(i,value));
   previousRow = undefined;
@@ -59,8 +58,13 @@ function begin(data, isSample, restored = []) {
   $('find').value = '';
   $('question').value = '';
   selected = 0;
-  $('mode').textContent = sample ? 'Fictional example' : 'Private review';
-  $('mode').className = sample ? 'badge example' : 'badge';
+  markChanged(changed);
+  $('intake').reset();
+  $('workspace').replaceChildren();
+  $('messageForm').reset();
+  $('what').textContent='';
+  $('routeRows').replaceChildren();
+  for (const id of ['hint','source','title','kind','check','candidates','feedback','ref','label','numbers']) $(id).textContent='';
   $('date').textContent = 'Service date · ' + data.date;
   $('input').textContent = data.roster + '\n\nStaff messages\n' + data.updates;
   $('raw').open = false;
@@ -68,7 +72,18 @@ function begin(data, isSample, restored = []) {
   $('queue').scrollTop = 0;
   render();
   show('ask');
+  connectRules();
 }
+function markChanged(value=true){
+  dirty=value;
+  $('mode').textContent=sample?'Fictional example':dirty?'Unsaved workday':active?.update?'Saved on this PC':'Private review';
+  $('mode').className=sample || dirty ? 'badge example':'badge';
+  $('persist').hidden=!storage || sample;
+  $('persist').disabled=!dirty;
+}
+window.addEventListener('beforeunload',e=>{
+  if(dirty && !sample){ e.preventDefault(); e.returnValue=true; }
+});
 function render(message = '') {
   const counts = stats();
   $('stops').textContent = counts.stops;
@@ -102,6 +117,7 @@ function render(message = '') {
   $('ref').textContent = ref(item);
   $('source').textContent = item.source;
   $('check').textContent = followUp(item,input.date);
+  refreshRule();
   $('triage').hidden=!canPlan || item.line===null;
   $('interpret').disabled=false;
   $('hint').textContent='Checks this line only. Suggestions cannot clear a review or change a stop.';
@@ -132,6 +148,7 @@ $('decision').onsubmit = e => {
   const reason = $('reason').value.trim();
   if (!reason || !['edit','unchanged'].includes(outcome)) return;
   decisions.set(selected, { outcome, reason });
+  markChanged();
   const next = result.cases.findIndex((_,i) => !decisions.has(i));
   if (next === -1) {
     render('All checks reviewed. Confirm edits in the original sheet.');
@@ -144,7 +161,7 @@ $('decision').onsubmit = e => {
     $('title').focus();
   }
 };
-$('undo').onclick = () => { decisions.delete(selected); render('Reopened for review.'); };
+$('undo').onclick = () => { decisions.delete(selected); markChanged(); render('Reopened for review.'); };
 const fields=['code','alias','area','slot','cash'];
 const hasEntry=()=>fields.some(id=>$(id).value.trim());
 $('manual').onclick=()=>{
@@ -158,7 +175,9 @@ $('put').onclick=()=>{
     const table=$('roster').value;
     const stops=table.trim()?parseStops(table):[];
     if(stops.some(s=>s.id===row[0])) throw Error('ID already on the list. Check the earlier entry first.');
-    const lines=[['ID','Name','Zone','Time Slot','Collect'],...stops.map(s=>[s.id,s.name,s.zone,s.slot,s.collect]),row];
+    const lines=[['ID','Name','Zone','Time Slot','Collect']];
+    for(const s of stops) lines[s.row-1]=[s.id,s.name,s.zone,s.slot,s.collect];
+    lines.push(row);
     const next=lines.map(line=>line.join('\t')).join('\n');
     parseStops(next);
     $('roster').value=next;
@@ -168,27 +187,81 @@ $('put').onclick=()=>{
     $('manual').focus();
   }catch(e){$('stopError').textContent=e.message;}
 };
-function newDay(reuse) {
+const resetSheet=setupImport({
+  storage, business:()=>draftShop,
+  accepted:(roster,layout)=>{ $('roster').value=roster; draftLayout=layout; }
+});
+$('start').onclose=()=>{
+  resetSheet();
   $('intake').reset();
+  $('workspace').replaceChildren();
+  draftShop=draftLayout=null;
+};
+$('roster').oninput=()=>{ draftLayout=null; $('importNote').hidden=true; };
+function newDay(reuse,blank=false) {
+  $('intake').reset();
+  draftShop=draftLayout=null;
+  $('workspace').replaceChildren();
+  $('pickBusiness').hidden=true;
+  $('importNote').hidden=true;
   $('fields').hidden=true;
   $('stopError').textContent='';
   $('error').textContent = '';
-  $('business').value = sample && !reuse ? '' : input.shop;
+  $('business').readOnly=false;
+  $('business').value = blank || (sample && !reuse) ? '' : input.shop;
   $('service').value = reuse ? addDays(input.date,1) : example.date;
   $('roster').value = reuse ? input.roster : '';
   $('updates').value = '';
+  $('template').hidden=reuse;
+  $('start').scrollTop=0;
   $('start').showModal();
+  if(!storage) return;
+  if(reuse && active?.id){
+    draftShop={...active,name:input.shop};
+    $('business').readOnly=true;
+    return;
+  }
+  if(reuse || blank) return;
+  const token=++loading;
+  workspace({action:'list'}).then(({shops})=>{
+    if(token!==loading || !$('start').open || !shops.length) return;
+    const selector=$('workspace');
+    selector.replaceChildren(new Option('+ New business',''),...shops.map(s=>new Option(s.name,s.id)));
+    $('pickBusiness').hidden=false;
+    selector.onchange=()=>{
+      if(($('roster').value || $('updates').value || hasEntry()) && !confirm('Clear the draft before switching business?')){
+        selector.value=draftShop?.id || '';
+        return;
+      }
+      draftShop=shops.find(s=>s.id===selector.value) ?? null;
+      let suggested=example.date;
+      while(draftShop?.dates.includes(suggested)) suggested=addDays(suggested,1);
+      $('service').value=suggested;
+      $('business').readOnly=!!draftShop;
+      $('business').value=draftShop?.name ?? '';
+      $('template').hidden=!!draftShop;
+      $('roster').value=$('updates').value='';
+      $('roster').oninput();
+      fields.forEach(id=>$(id).value='');
+      $('error').textContent=$('stopError').textContent='';
+    };
+    if(active?.id && !$('roster').value && !$('updates').value && !hasEntry() && $('business').value===input.shop){
+      selector.value=active.id;
+      selector.onchange();
+    }
+  }).catch(e=>{ if(token===loading) $('error').textContent=e.message; });
 }
 $('open').onclick = () => newDay(false);
 $('reuse').onclick = () => newDay(true);
 $('template').onclick = () => {
+  $('roster').oninput();
   $('business').value = example.shop;
   $('roster').value = example.roster;
   $('updates').value = example.updates;
 };
 $('sample').onclick = () => $('examples').showModal();
 function replaceDay() {
-  return (sample && !decisions.size) || confirm('Replace this workday and any unsaved decisions? Save day first if you need to return.');
+  return !dirty || confirm('Replace this workday and lose any unsaved changes? Cancel to save or export first.');
 }
 for (const [index,data] of samples.entries()) {
   const btn=el('button',['Flower shop','Meal delivery','Milk delivery'][index]+' · '+data.shop);
@@ -202,10 +275,12 @@ $('intake').onsubmit = e => {
     if (!data.shop) throw Error('Provide a business name.');
     if (hasEntry()) throw Error('Add your typed stop to the list or clear its fields first.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) throw Error('Choose a service date with a four-digit year.');
+    if (draftShop?.dates?.includes(data.date)) throw Error('This date is saved. Use Workspaces to open it or choose another date.');
     if (!replaceDay()) return;
-    begin(data, samples.some(s => data.roster.trim() === s.roster || data.updates.trim() === s.updates));
+    const space={id:draftShop?.id??null,version:draftShop?.version??0,layout:draftShop?.layout,
+      pending:draftLayout,update:false};
+    begin(data, samples.some(s => data.roster.trim() === s.roster || data.updates.trim() === s.updates),[],space);
     $('start').close();
-    $('intake').reset();
   } catch (error) {
     $('error').textContent = error.message;
   }
@@ -243,9 +318,86 @@ for (const button of document.querySelectorAll('[data-close]')) button.onclick =
 function records(){
   return [...decisions].map(([index,d])=>({index,...d,source:result.cases[index].source}));
 }
+const snapshot=()=>({format:'daylist-1',sample,input,decisions:records()});
+let loading=0;
+async function workspace(payload) {
+  if(!storage) throw Error('Launch with Open Daylist.cmd to use workspaces.');
+  const res=await fetch('/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)})
+    .catch(()=>{throw Error('Cannot reach Daylist. Export your day before restarting the launcher.');});
+  const response=await res.json();
+  if(!res.ok) throw Error(response.error || 'Could not access the workspace. Export a private copy first.');
+  return response;
+}
+if(storage){
+  $('spaces').hidden=false;
+  $('storageNote').textContent='Review only. No automatic edits, payments or messages. Save to this PC to return through Workspaces.';
+}
+$('saving').oncancel=e=>e.preventDefault();
+$('persist').onclick=async()=>{
+  if(sample || !dirty || !storage) return;
+  const {id=null,version=0,update=false,pending=null}=active ?? {};
+  if(!confirm((update?'Update ':'Save ')+input.shop+' · '+input.date+' on this PC?\n\n'+
+    'Stores your route, notes'+(pending?', column choices':'')+' and decisions unencrypted in your user folder (.daylist). Anyone using this account can read them.')) return;
+  $('saving').showModal();
+  try{
+    const saved=await workspace({action:'save',id,version,update,layout:pending,day:snapshot()});
+    active={...saved,layout:pending ?? active?.layout,update:true,book:active?.book};
+    markChanged(false);
+    connectRules();
+  }catch(error){alert(error.message);}
+  finally{$('saving').close();}
+};
+$('library').onclose=()=>{
+  ++loading;
+  $('savedShop').replaceChildren();
+  $('savedShop').onchange=null;
+  $('savedDate').replaceChildren();
+};
+$('spaces').onclick=async()=>{
+  const turn=++loading;
+  $('savedFields').hidden=true;
+  $('resume').disabled=true;
+  $('spaceError').textContent='Looking for saved days…';
+  $('library').showModal();
+  try{
+    const {shops}=await workspace({action:'list'});
+    if(turn!==loading || !$('library').open) return;
+    if(!shops.length){
+      $('spaceError').textContent='No saved days yet. Start a new business, open its first day and choose Save to this PC.';
+      return;
+    }
+    $('spaceError').textContent='';
+    $('savedFields').hidden=false;
+    $('savedShop').replaceChildren(...shops.map(s=>new Option(s.name,s.id)));
+    if(shops.some(s=>s.id===active?.id)) $('savedShop').value=active.id;
+    $('savedShop').onchange=()=>{
+      const shop=shops[$('savedShop').selectedIndex];
+      $('savedDate').replaceChildren(...shop.dates.map(date=>new Option(date,date)));
+      $('resume').disabled=!shop.dates.length;
+    };
+    $('savedShop').onchange();
+  }catch(e){if(turn===loading) $('spaceError').textContent=e.message;}
+};
+$('newShop').onclick=()=>{
+  $('library').close();
+  newDay(false,true);
+};
+$('resume').onclick=async()=>{
+  if(!replaceDay()) return;
+  const turn=++loading;
+  $('resume').disabled=$('savedShop').disabled=$('savedDate').disabled=true;
+  try{
+    const data=await workspace({action:'open',id:$('savedShop').value,date:$('savedDate').value});
+    if(turn!==loading || !$('library').open) return;
+    begin(data.day.input,false,data.day.decisions,{id:data.id,version:data.version,layout:data.layout,update:true},false);
+    $('library').close();
+  }catch(e){if(turn===loading) $('spaceError').textContent=e.message;}
+  finally{$('resume').disabled=$('savedShop').disabled=$('savedDate').disabled=false;}
+};
 $('saveDay').onclick = () => {
   if(!confirm('Save a private, unencrypted copy including the route, staff messages and saved decisions? Choose a local folder outside cloud sync.')) return;
-  download({format:'daylist-1',sample,input,decisions:records()},'PRIVATE-daylist-'+input.date+'.json');
+  download(snapshot(),'PRIVATE-daylist-'+input.date+'.json');
 };
 $('restore').onclick = ()=>$('file').click();
 $('file').onchange=async()=>{
@@ -254,11 +406,8 @@ $('file').onchange=async()=>{
   if(!file) return;
   try{
     if(file.size>4000000) throw Error();
-    const saved=JSON.parse(await file.text());
-    const {shop,date,roster,updates}=saved.input;
-    if(saved.format!=='daylist-1'||typeof saved.sample!=='boolean'||typeof shop!=='string'||!shop.trim()||shop.length>60||
-       !/^\d{4}-\d{2}-\d{2}$/.test(date)||addDays(date,0)!==date||typeof roster!=='string'||typeof updates!=='string') throw Error();
-    if(replaceDay()) begin({shop,date,roster,updates},saved.sample,saved.decisions);
+    const {saved}=readSnapshot(JSON.parse(await file.text()));
+    if(replaceDay()) begin(saved.input,saved.sample,saved.decisions);
   }catch {alert('Open an unchanged PRIVATE-daylist JSON file saved by this app. A counts summary cannot restore a route.');}
 };
 function show(next) {
@@ -319,7 +468,6 @@ function refreshBrief(){
   ask('Day brief');
 }
 
-const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 $('interpret').onclick=async()=>{
   const item=result.cases[selected];
   const status=$('hint');
@@ -349,15 +497,94 @@ async function modelStatus() {
   $('engine').textContent=model?'Local AI · '+model:'Local tools';
 }
 const prompts=['What first?','Show collections','By zone','Which skips?','Plan my day'];
+const askRules=el('button','Our rules');
+askRules.onclick=()=>ask('Our rules');
+const ruleFields=new Map();
+for(const kind of priority){
+  const label=el('label',kind);
+  const field=el('textarea','');
+  field.maxLength=300;
+  field.spellcheck=false;
+  field.rows=2;
+  field.placeholder=kind==='Payment'?'Example: Check the bank reference with the owner before clearing a UPI claim.':'Optional · up to 300 characters';
+  label.append(field);
+  $('ruleFields').append(label);
+  ruleFields.set(kind,field);
+}
+function refreshRule() {
+  const kind=result.cases[selected]?.kind;
+  const note=active?.book?.notes[kind];
+  $('instruction').hidden=!note;
+  $('ruleText').textContent=note || '';
+  $('instructionLabel').textContent=note ? 'Owner rule · '+kind+' · '+active.book.approved.slice(0,10) : '';
+}
+async function connectRules(){
+  $('rules').hidden=askRules.hidden=!active?.id;
+  $('rules').textContent='Owner rules';
+  refreshRule();
+  if (!active?.id || active.book) return;
+  const space=active;
+  $('rules').disabled=true;
+  try{
+    const book=await workspace({action:'rules',id:space.id,version:space.version,name:input.shop});
+    if(space!==active) return;
+    space.book=book;
+    refreshRule();
+  }catch(e){
+    if(space===active) {
+      space.ruleError=e.message;
+      $('rules').textContent='Rules unavailable';
+    }
+  }finally{ $('rules').disabled=false; }
+}
+$('rules').onclick=async()=>{
+  if(!active?.id) return;
+  if(!active.book) await connectRules();
+  if(!active?.book) {
+    if(active?.ruleError) alert(active.ruleError);
+    return;
+  }
+  $('rulesTitle').textContent='Owner rules · '+input.shop;
+  $('ruleError').textContent='';
+  $('ruleScope').textContent=active.book.approved?'Last saved: '+new Date(active.book.approved).toLocaleString():'No rules saved yet.';
+  for(const [kind,field] of ruleFields) field.value=active.book.notes[kind] || '';
+  $('authorized').checked=false;
+  $('playbook').showModal();
+  $('playbook').scrollTop=0;
+};
+$('playbook').onclose=()=>{
+  $('ruleForm').reset();
+  $('rulesTitle').textContent='Owner rules';
+  $('ruleScope').textContent='';
+};
+$('playbook').oncancel=e=>{ if($('applyRules').disabled) e.preventDefault(); };
+$('ruleForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(!$('authorized').checked || !active?.book || $('applyRules').disabled) return;
+  const notes=Object.fromEntries(Array.from(ruleFields,([kind,field])=>[kind,field.value.trim()]));
+  $('applyRules').disabled=$('exitRules').disabled=true;
+  try{
+    const {version,...book}=await workspace({action:'approve',name:input.shop,id:active.id,version:active.version,confirmed:true,notes});
+    active.version=version;
+    active.book=book;
+    refreshRule();
+    $('playbook').close();
+    if(view==='ask') ask('Our rules');
+  }catch(err){$('ruleError').textContent=err.message;}
+  finally{$('applyRules').disabled=$('exitRules').disabled=false;}
+};
 for(const question of prompts){
   const b=el('button',question);
   b.onclick=()=>ask(question);
   $('prompts').append(b);
 }
+$('prompts').append(askRules);
 async function ask(question){
   const turn=++generation;
+  const ruleQuestion=asksForRules(question);
   const answer=plan=>askDay(result,decisions,question,input.date,previousRow,plan);
-  let response=answer();
+  let response=ruleQuestion ? {tool:'owner rules',sources:[],text:active?.book ? describeRules(active.book) :
+    active?.id ? 'Rules not loaded. Open Owner rules to retry.' : 'Save or open a business workspace on this PC to use owner rules.'} : answer();
   let planner=false, unavailable=false;
   $('asked').textContent=question+' · '+input.date;
   $('sources').replaceChildren();
@@ -383,10 +610,16 @@ async function ask(question){
   $('askButton').disabled=false;
   previousRow=response.focus;
   $('reply').textContent=response.text;
+  if(ruleQuestion && active?.id) {
+    const button=el('button','Owner rules · '+input.shop);
+    button.onclick=()=>$('rules').click();
+    $('sources').append(button);
+  }
   if(unavailable) $('engine').textContent='AI unavailable · tools on';
   else if(planner) $('engine').textContent='Local AI · '+model;
   $('method').textContent=(unavailable?'Model unavailable. ': '')+(planner?'Local model selected: ':'Local tools · ')+response.tool+
-    ' · '+result.stops.length+' route rows · '+result.cases.length+' checks · No automatic changes';
+    ' · '+result.stops.length+' route '+(result.stops.length===1?'row':'rows')+' · '+result.cases.length+
+    (result.cases.length===1?' check':' checks')+' · No automatic changes';
   if(response.draft){
     const button=el('button','Preview update →');
     button.onclick=()=>{
@@ -438,7 +671,7 @@ $('messageForm').onsubmit=e=>{
   e.preventDefault();
   try{
     const data=previewUpdate();
-    begin(data,sample,records());
+    begin(data,sample,records(),active,true);
     $('newMessage').close();
     inspect(result.cases.length-1);
   }catch(error){$('what').textContent=error.message;}
