@@ -66,7 +66,17 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 .dialog .stack :is(p,div):empty{display:none}#mapSheet .stack{gap:12px}
 #storageNote{max-width:680px}
 @media(max-width:580px){.pair{grid-template-columns:minmax(0,1fr);gap:8px}.dialog{padding:16px}#choices{grid-template-columns:minmax(0,1fr)}.tools{gap:6px;width:100%}.tools .local{display:none}}
-@media print{.agentGrid,.tabs,#review,#route{display:none!important}}
+.opsHead{gap:8px}.opsHead h2{font-size:25px}.opsHead .tagline{color:var(--jade)}
+.opsTiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.opsTiles button{display:grid;gap:3px;text-align:left;padding:13px 16px;font-size:14px;color:var(--dim)}
+.opsTiles button[aria-pressed=true]{color:var(--jade);background:var(--tea);border-color:var(--jade)}
+.opsTiles strong{font-size:clamp(18px,2.3vw,28px);overflow-wrap:anywhere;letter-spacing:-.4px}
+.opsTools{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.opsTools label:first-child{flex:1;min-width:165px}
+#opsRows{max-height:420px;overflow:auto;overflow-wrap:anywhere}#opsRows td,#opsRows th{padding:11px}
+#opsLink,#opsWarnings{margin:0}#opsWarnings{color:var(--rust)}#opsCode{font-family:monospace}
+#opsContext,#opsListTitle,#opsReadme,#opsPreview{overflow-wrap:anywhere}
+@media(max-width:700px){.opsTiles{grid-template-columns:1fr 1fr}.opsTiles button{padding:10px;font-size:13px}.tabs{flex-wrap:wrap}.opsTools label{width:100%}.tabs .row{justify-content:space-between;width:100%}}
+@media print{.agentGrid,.tabs,#review,#route,#operations{display:none!important}}
 </style>
 </head>
 <body>
@@ -84,6 +94,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 </header>
 <div class="row spread tabs"><div class="row" role="group" aria-label="Workspace">
 <button data-view="ask">Ask Daylist</button><button data-view="review">Review <span id="badge"></span></button><button data-view="route">Route</button>
+<button data-view="operations">Operations</button>
 </div><button id="add">+ Add update</button></div>
 <section id="ask" class="agentGrid">
 <div class="panel agentBox stack">
@@ -101,6 +112,31 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 <div id="priorities"></div>
 <button id="goReview" class="primary">Review updates →</button></div>
 </section>
+<section class="panel pad stack" id="operations" hidden aria-labelledby="opsHeading">
+<div class="opsHead row spread"><div><span class="tagline">Owner records · Read only</span><h2 id="opsHeading" tabindex="-1">Business overview</h2></div>
+<span id="opsStatus" class="badge neutral"></span></div>
+<p id="opsContext" role="status"></p>
+<details id="opsLink" class="soft" hidden><summary>Connect or refresh from the owner console</summary>
+<div class="stack">
+<label>1. Copy this workspace code.<input id="opsCode" readonly></label>
+<div class="row"><button id="copyCode">Copy code</button><span id="copyResult" class="small dim" role="status"></span></div>
+<p>2. On this PC, open the correct business in the owner console. Choose <b>Export for Daylist</b> and paste the code. Check the business name before exporting.</p>
+<div><p>3. Choose the private JSON export, not a saved day or database. Check the records before saving this copy.</p>
+<input id="opsFile" type="file" accept=".json" aria-label="Owner export"></div>
+<div id="opsPreview" class="quote stack" hidden><p id="opsDescription"></p>
+<label><input id="opsConfirm" type="checkbox">This is the correct business. Save this unencrypted copy on this PC, replacing the previous snapshot only.</label>
+<div class="row"><button id="opsAttach" class="primary" disabled>Save snapshot</button><button id="opsCancel">Cancel</button></div></div>
+<p class="error" id="opsError" role="alert"></p></div></details>
+<div id="opsContent" class="stack" hidden>
+<details id="opsWarnings"><summary id="opsWarningCount"></summary><ul id="opsWarningList"></ul></details>
+<div id="opsTabs" class="opsTiles" role="group" aria-label="Business views"></div>
+<div class="opsTools"><label>Find a record<input id="opsFind" type="search" placeholder="Customer ID or name" autocomplete="off" spellcheck="false"></label>
+<label id="opsWhen">Plan date<input id="opsDate" type="date"></label>
+<button id="opsDraft" hidden>Preview as new workday →</button></div>
+<div><h3 id="opsListTitle" tabindex="-1"></h3><p class="dim small" id="opsReadme"></p></div>
+<div id="opsRows" tabindex="0" aria-label="Owner records"></div>
+<p class="error" id="draftError" role="alert"></p>
+</div></section>
 <section class="panel pad stack" id="route" hidden>
 <div class="row spread"><h2>Original route</h2><button id="reuse">Use list for another day</button></div>
 <p class="dim">Select a stop to ask about it. Edits remain separate from the original list.</p>

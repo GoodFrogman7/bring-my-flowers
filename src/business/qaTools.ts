@@ -64,7 +64,7 @@ function resolveDate(date: string, today: string): string {
   return date;
 }
 
-function pendingCollections(db: BusinessDb, limit: number, zone?: string) {
+export function pendingCollections(db: BusinessDb, limit: number, zone?: string) {
   const rows = db.prepare(`
     SELECT c.id, c.name, c.zone, SUM(cy.collect) AS owed,
            SUM(SUM(cy.collect)) OVER () AS total, COUNT(*) OVER () AS customer_count

@@ -49,7 +49,13 @@ export function dueRows(db: BusinessDb, date: string): DelSheetRow[] {
   return buildDueRows(db, date, loadRecipes(db), loadFlowers(db));
 }
 
-function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRecipe>, flowers: FlowerRow[]): DelSheetRow[] {
+/** Daylist needs the same eligibility, holds and cancellations without replaying
+ * completed visits or copying the contact/packing fields into a portable file. */
+export function plannedRows(db: BusinessDb, date: string) {
+  return buildDueRows(db,date,new Map(),[],true);
+}
+
+function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRecipe>, flowers: FlowerRow[], plannedOnly=false): DelSheetRow[] {
   // Read-only owner lookups can use a pre-migration database. New review tables
   // are optional here; the comparator/assistant must never migrate that source.
   const tableExists = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -73,7 +79,7 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     JOIN subscriptions s ON cy.subscription_id = s.id
     JOIN customers c ON s.customer_id = c.id
     WHERE s.status = 'ACTIVE'
-      AND d.status IN ('PLANNED', 'DELIVERED')
+      AND ${plannedOnly ? "d.status = 'PLANNED'" : "d.status IN ('PLANNED', 'DELIVERED')"}
       AND COALESCE(NULLIF(d.changed_date, ''), d.planned_date) = ?
       ${hasHolds ? `AND (d.status='DELIVERED' OR NOT EXISTS (
         SELECT 1 FROM assisted_date_holds h WHERE h.subscription_id=s.id
@@ -83,7 +89,7 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     ORDER BY c.zone, s.time_slot, c.name
   `).all(date) as SubDue[];
 
-  const restrictions = restrictionsByCustomer(db);
+  const restrictions = plannedOnly ? new Map<string,string>() : restrictionsByCustomer(db);
   const pendingCycles = new Map<number, number>();
   for (const row of db.prepare(`
     SELECT subscription_id, COUNT(*) AS n FROM cycles WHERE payment_status = 'PENDING' GROUP BY subscription_id
@@ -99,7 +105,7 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
   const rows: DelSheetRow[] = subscriptionRows.map(sub => {
     const restriction = restrictions.get(sub.id) ?? '';
     const pending = pendingCycles.get(sub.subscription_id) ?? 0;
-    const preFlowers = (lastFive.all(sub.id, date) as Array<{ flowers: string }>).map(r => r.flowers).reverse();
+    const preFlowers = plannedOnly ? [] : (lastFive.all(sub.id, date) as Array<{ flowers: string }>).map(r => r.flowers).reverse();
     const assignment = assignFlowers({ packageName: sub.package_name, restrictions: restriction, preFlowers }, recipes, flowers);
     return {
       id: sub.id,
@@ -137,6 +143,7 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     FROM one_time_orders o
     ${hasReviewedOrders ? 'LEFT JOIN assisted_order_details r ON r.order_id=o.id' : ''}
     WHERE COALESCE(NULLIF(o.delivery_date, ''), o.date) = ?
+      ${plannedOnly ? "AND o.payment_status <> 'CANCELLED' AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.one_time_order_id=o.id AND d.status<>'PLANNED')" : ''}
       -- Booked and delivered the same day: it goes out ad hoc, never via the
       -- legacy sheet. Explicitly reviewed new orders must remain visible today.
       AND (o.delivery_date = '' OR o.delivery_date <> o.date ${hasReviewedOrders ? 'OR r.order_id IS NOT NULL' : ''})

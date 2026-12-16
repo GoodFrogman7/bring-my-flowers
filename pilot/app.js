@@ -4,6 +4,7 @@ import { askDay, followUp, priority } from '../src/business/dayAgent';
 import { readSnapshot } from '../src/business/daySnapshot';
 import { asksForRules, describeRules } from '../src/business/dayRules';
 import { setupImport } from './import';
+import { operationsPanel } from './operations';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls = '') => {
@@ -73,6 +74,7 @@ function begin(data, isSample, restored = [], workspace=null, changed=!isSample)
   render();
   show('ask');
   connectRules();
+  operations.reset(active,input,sample,result.stops);
 }
 function markChanged(value=true){
   dirty=value;
@@ -200,6 +202,7 @@ $('start').onclose=()=>{
 $('roster').oninput=()=>{ draftLayout=null; $('importNote').hidden=true; };
 function newDay(reuse,blank=false) {
   $('intake').reset();
+  $('service').readOnly=false;
   draftShop=draftLayout=null;
   $('workspace').replaceChildren();
   $('pickBusiness').hidden=true;
@@ -345,6 +348,7 @@ $('persist').onclick=async()=>{
     active={...saved,layout:pending ?? active?.layout,update:true,book:active?.book};
     markChanged(false);
     connectRules();
+    operations.reset(active,input,sample,result.stops);
   }catch(error){alert(error.message);}
   finally{$('saving').close();}
 };
@@ -412,9 +416,10 @@ $('file').onchange=async()=>{
 };
 function show(next) {
   view=next;
-  for(const name of ['ask','review','route']) $(name).hidden=next!==name;
+  for(const name of ['ask','review','route','operations']) $(name).hidden=next!==name;
   for(const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed',String(button.dataset.view===next));
   if(next==='route') renderRoute();
+  if(next==='operations') operations.display();
   if(next==='review' && result.cases.length) $('queue').querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest'});
 }
 for(const button of document.querySelectorAll('[data-view]')) button.onclick=()=>show(button.dataset.view);
@@ -496,7 +501,7 @@ async function modelStatus() {
   }catch{ model=null; }
   $('engine').textContent=model?'Local AI · '+model:'Local tools';
 }
-const prompts=['What first?','Show collections','By zone','Which skips?','Plan my day'];
+const prompts=['What first?','Show collections','By zone','Which skips?','Plan my day','Renewals due','Pending balances','Delivery plan'];
 const askRules=el('button','Our rules');
 askRules.onclick=()=>ask('Our rules');
 const ruleFields=new Map();
@@ -590,6 +595,23 @@ async function ask(question){
   $('sources').replaceChildren();
   $('askButton').disabled=false;
   $('method').textContent='';
+  const lookup=operations.lookup(question);
+  if(lookup){
+    $('asked').textContent=question+' · Operations';
+    $('reply').textContent='Checking owner records…';
+    const info=await lookup;
+    if(turn!==generation) return;
+    if(!info){ $('reply').textContent='Workspace refreshed. Ask again to check the latest copy.';return; }
+    previousRow=undefined;
+    $('reply').textContent=info.text;
+    $('method').textContent='Local tools · '+(sample?'fictional example':'owner snapshot')+' · No automatic changes';
+    if(info.source){
+      const button=el('button','Open Operations →');
+      button.onclick=()=>operations.open(info.source);
+      $('sources').append(button);
+    }
+    return;
+  }
   if(response.tool==='unknown' && canPlan){
     $('reply').textContent='Checking on this computer…';
     $('askButton').disabled=true;
@@ -676,6 +698,18 @@ $('messageForm').onsubmit=e=>{
     inspect(result.cases.length-1);
   }catch(error){$('what').textContent=error.message;}
 };
+const operations=operationsPanel({
+  workspace,storage,openSource:()=>show('operations'),showAnswer:ask,
+  openDraft:(day,roster,shop)=>{
+    newDay(true);
+    draftShop=shop;
+    $('service').value=day;
+    $('service').readOnly=true;
+    $('roster').value=roster;
+    $('importNote').hidden=false;
+    $('importNote').textContent='Owner plan draft for '+day+'. Check the source, pending instructions and dates before opening. No order has changed.';
+  }
+});
 begin({...example},true);
 if(canPlan) {
   modelStatus();

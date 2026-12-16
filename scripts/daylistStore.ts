@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {readSnapshot, Snapshot, validDate} from '../src/business/daySnapshot';
 import {checkLayout,Layout} from '../src/business/dayImport';
 import {validateRules} from '../src/business/dayRules';
+import {Operations,validateOperations} from '../src/business/dayOperations';
 
 // Keep the portable launcher free of native modules and compatible with older
 // Node installs for which the browser tools and manual downloads still work.
@@ -18,7 +19,8 @@ interface Store {
 }
 const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string)=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
-type Request = {action:'list'|'open'|'save'|'rules'|'approve'; id:string|null; date:string; version:number;
+type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'; id:string|null; date:string; version:number;
+  operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
   update:boolean; day:Snapshot; layout?:Layout};
 const bad={status:400,data:{error:'Invalid workspace or day. Check your inputs.'}};
@@ -31,6 +33,7 @@ function connect(folder:string) {
   db.exec('PRAGMA busy_timeout=2000; PRAGMA foreign_keys=ON;'+
     'CREATE TABLE IF NOT EXISTS business (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT UNIQUE NOT NULL, version INTEGER NOT NULL, layout TEXT);'+
     'CREATE TABLE IF NOT EXISTS playbook (business_id TEXT PRIMARY KEY REFERENCES business(id), notes TEXT NOT NULL, approved TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS operations (business_id TEXT PRIMARY KEY REFERENCES business(id), exported_at TEXT NOT NULL, body TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS workday (business_id TEXT REFERENCES business(id) NOT NULL, date TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(business_id,date));');
   return db;
 }
@@ -49,6 +52,13 @@ export function workspaceStore(folder:string) {
         }))}};
       }
       if (!req || (req.id!==null && typeof req.id!=='string')) return bad;
+      if(req.action==='operations' && req.id && typeof req.name==='string') {
+        const row=db.prepare('SELECT b.version,o.body FROM business b LEFT JOIN operations o ON o.business_id=b.id WHERE b.id=? AND b.name=?')
+          .get(req.id,req.name);
+        if(!row || row.version!==req.version) return conflict;
+        const operations=row.body ? validateOperations(JSON.parse(String(row.body)),req.id,req.name) : null;
+        return {status:200,data:{operations}};
+      }
       if (req.action==='rules' && req.id) {
         const row=db.prepare('SELECT b.version,p.notes,p.approved FROM business b LEFT JOIN playbook p ON b.id=p.business_id WHERE b.id=? AND b.name=?')
           .get(req.id,req.name);
@@ -64,14 +74,27 @@ export function workspaceStore(folder:string) {
         return {status:200,data:{id:row.id, version:row.version, day:saved,
           layout:row.layout && checkLayout(JSON.parse(String(row.layout)))}};
       }
-      if (req.action==='approve' && req.id && req.confirmed===true && typeof req.name==='string' && Number.isSafeInteger(req.version)) {
-        let notes;
-        try { notes=validateRules(req.notes); } catch {return bad;}
+      if ((req.action==='approve' || req.action==='attach') && req.id && req.confirmed===true && typeof req.name==='string' && Number.isSafeInteger(req.version)) {
         db.exec('BEGIN IMMEDIATE');
         let committed=false;
         try {
           const current=db.prepare('SELECT version FROM business WHERE id=? AND name=?').get(req.id,req.name);
           if (!current || current.version!==req.version) return conflict;
+          if(req.action==='attach'){
+            let data;
+            try {data=validateOperations(req.operations,req.id,req.name);}catch{return bad;}
+            const prev=db.prepare('SELECT exported_at FROM operations WHERE business_id=?').get(req.id);
+            if(prev && String(prev.exported_at)>=data.exportedAt)
+              return {status:409,data:{error:'This export is not newer than your current copy.'}};
+            db.prepare('INSERT INTO operations VALUES(?,?,?) ON CONFLICT(business_id) DO UPDATE SET exported_at=excluded.exported_at,body=excluded.body')
+              .run(req.id,data.exportedAt,JSON.stringify(data));
+            db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(req.id);
+            db.exec('COMMIT');
+            committed=true;
+            return {status:200,data:{version:req.version+1}};
+          }
+          let notes;
+          try { notes=validateRules(req.notes); } catch {return bad;}
           const approved=new Date().toISOString();
           db.prepare('INSERT INTO playbook VALUES(?,?,?) ON CONFLICT(business_id) DO UPDATE SET notes=excluded.notes,approved=excluded.approved')
             .run(req.id,JSON.stringify(notes),approved);

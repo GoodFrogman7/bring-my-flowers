@@ -398,6 +398,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <div class="cards" id="overview-cards"><div class="empty">Loading…</div></div>
       <div class="toolbar">
         <button class="action accent" id="download-sheet">Download tomorrow's sheet</button>
+        <button class="action" id="export-daylist">Export for Daylist</button>
         <a class="action secondary" href="/architecture" target="_blank">System architecture</a>
       </div>
       <div class="panel manual-update-panel hidden" id="manual-updates-panel">
@@ -794,6 +795,27 @@ async function downloadSheet(date) {
 }
 el('deliveries-sheet').onclick = () => downloadSheet(el('deliveries-date').value);
 el('download-sheet').onclick = () => downloadSheet('');
+el('export-daylist').onclick = async () => {
+  const code = prompt('Paste the code from your saved business in Daylist → Operations.')?.trim();
+  if (!code) return;
+  if (!/^DL1:[a-f0-9-]{36}:.+$/.test(code)) return toast('Copy the full code from Daylist.');
+  if (!confirm('Export owner records for ' + code.slice(41) + '? Check that this is the correct business. This private, unencrypted file includes names, IDs, subscriptions, balances and plans. Keep it outside cloud sync.')) return;
+  const button = el('export-daylist');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/daylist/export', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({code,confirmed:true}),redirect:'error'});
+    if(!response.ok) return toast(await readError(response,'Daylist export failed'));
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href=url;
+    link.download='PRIVATE-daylist-operations.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+    toast('Open this file in Daylist → Operations.');
+  } catch { toast('Daylist export failed. Check the local console.'); }
+  finally { button.disabled=false; }
+};
 
 async function loadCollections() {
   const data = await getJson('/api/collections');

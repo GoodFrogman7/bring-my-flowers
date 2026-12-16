@@ -12,6 +12,22 @@ import { GroupUpdatesScheduler } from '../src/scheduler/groupUpdates';
 const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
 
 const TODAY = '2026-07-14';
+const daylistCode='DL1:aaaaaaaa-0000-4000-a111-000000000000:Kitchen';
+
+it('exports a scoped, read-only Daylist snapshot only on confirmed same-origin requests', async()=>{
+  const url=base+'/api/daylist/export';
+  const send=(origin:string,confirmed:boolean)=>fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({confirmed,code:daylistCode})});
+  expect((await send('https://another.invalid',true)).status).toBe(403);
+  expect((await send(base,false)).status).toBe(400);
+  const result=await send(base,true);
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('no-store');
+  const info=await result.json();
+  expect(info).toMatchObject({shop:'Kitchen',asOf:TODAY,preview:false,
+    subscriptions:[{ref:1,status:'ACTIVE'}],balances:[{id:'500',paise:195000}],visits:[{id:'500',date:TODAY}]});
+  expect(JSON.stringify(info)).not.toMatch(/9811110000|C-1|phone|address/i);
+});
 
 let db: BusinessDb;
 let server: http.Server;

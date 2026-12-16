@@ -91,9 +91,9 @@ export interface RenewalDue {
  * The renewal chase list: active subscriptions whose last delivery fell within
  * `withinDays` before `asOf`. Freshest first, since they are most likely to renew.
  */
-export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDays: number = 21): RenewalDue[] {
+export function renewalRecords(db: BusinessDb, asOf: string, withinDays: number) {
   const rows = db.prepare(`
-    SELECT c.id AS customer_id, c.name, c.phones, s.package_name, s.pack_amount,
+    SELECT c.id AS customer_id, c.name, c.phones, s.package_name, s.pack_amount, s.id AS subscription_id,
            MAX(COALESCE(NULLIF(d.changed_date, ''), d.planned_date)) AS last_delivery
     FROM subscriptions s
     JOIN customers c ON s.customer_id = c.id
@@ -105,10 +105,11 @@ export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDay
     ORDER BY last_delivery DESC
   `).all(asOf, addDays(asOf, -withinDays)) as Array<{
     customer_id: string; name: string; phones: string; package_name: string;
-    pack_amount: number; last_delivery: string;
+    pack_amount: number; last_delivery: string; subscription_id:number;
   }>;
 
   return rows.map(row => ({
+    subscriptionId: row.subscription_id,
     customerId: row.customer_id,
     name: row.name,
     phone: primaryPhone(row.phones),
@@ -117,4 +118,8 @@ export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDay
     lastDelivery: row.last_delivery,
     daysSince: daysBetween(row.last_delivery, asOf)
   }));
+}
+
+export function renewalsDue(db: BusinessDb, asOf: string = todayIST(), withinDays: number = 21): RenewalDue[] {
+  return renewalRecords(db,asOf,withinDays).map(({subscriptionId,...record})=>record);
 }

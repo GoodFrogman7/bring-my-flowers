@@ -10,6 +10,8 @@ One-minute trial
 - Try examples: choose flowers, meals or milk. All names are fictional.
 - Click Plan my day. Open a source line and check the original message.
 - Ask “Show collections” or “kiski delivery rokni hai?”
+- Compare “Show collections” (one route) with “Pending balances” (active
+  subscription cycles). Try “Who needs renewal?” > Open Operations.
 - Type “Skip #A17 this week” in the flower example. Preview it. No order
   changes automatically. Verify the date and customer before deciding.
 
@@ -42,6 +44,17 @@ Returning tomorrow
 - Both the workspace and exports are unencrypted. Anyone using this account
   can access them. Keep them outside cloud sync. Only the counts summary
   excludes names and messages. Printouts are private.
+
+Owner records (optional, for shops with the separate owner console)
+- Save a workday on this PC. Operations > copy the workspace code.
+- On the same computer open the correct owner console. Export for Daylist
+  > paste the code > confirm your business. Keep the JSON outside cloud sync.
+- Back in Operations choose the export, check its date and counts, confirm
+  and save. Refresh with a new export. This is NOT automatic synchronization.
+- Ask "Subscription for #007", "Balance for #007" or "Delivery plan for
+  tomorrow". The code must match the ID exactly. Confirm all source notes.
+- Select Visits and a date to preview a new workday from a current export.
+  Recheck holds and notes. The preview is not authorization to dispatch.
 
 Local tools need a modern browser only. For extra language help the Windows
 launcher uses Node 22/24 and Ollama with installed local weights, such as

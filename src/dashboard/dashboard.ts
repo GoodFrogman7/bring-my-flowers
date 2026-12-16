@@ -15,6 +15,7 @@ import { addDays, todayIST } from '../business/dates';
 import { primaryPhone } from '../business/parse';
 import { WhatsAppHealth } from '../bot/whatsapp';
 import { DASHBOARD_HTML, LINK_HTML, LOGIN_HTML } from './page';
+import { exportOperations } from '../business/dayExport';
 import { ARCHITECTURE_HTML } from './architecture';
 import {
   BusinessOpsRunResult,
@@ -231,6 +232,21 @@ export function startDashboard(options: DashboardOptions): http.Server {
   };
 
   app.get('/', sendHtml(withPreview(DASHBOARD_HTML)));
+  app.post('/api/daylist/export', (req,res) => {
+    const host=req.headers.host ?? '';
+    if(!LOOPBACK_HOSTS.has(hostnameOf(host)) || !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
+       req.headers.origin!=='http://'+host || !req.is('application/json')) {
+      return sendError(res,403,'Export from the owner PC using the local console.');
+    }
+    if(req.body?.confirmed!==true || typeof req.body.code!=='string')
+      return sendError(res,400,'Confirm the destination workspace first.');
+    try {
+      const snapshot=exportOperations(db,req.body.code,today(),!!options.previewMode);
+      res.set('Cache-Control','no-store').attachment('PRIVATE-daylist-operations.json').json(snapshot);
+    }catch {
+      sendError(res,400,'Check the workspace code and source records. Export requires a current schema and at most 3.5 MB of supported records.');
+    }
+  });
   app.get('/link', sendHtml(LINK_HTML));
   app.get('/prepare', sendHtml(withPreview(PREPARE_HTML)));
   app.get('/api/preparation', (req, res) => {

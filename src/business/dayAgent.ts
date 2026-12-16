@@ -191,7 +191,8 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
     }
     case 'brief':
       if (zone) return {tool,text:prefix+subset.length+' route rows',sources:subset.map(rowSource)};
-      return list(stops.length+' planned stops · '+pending.length+' open checks · '+edits.length+' flagged for edit.\n'+
+      return list(stops.length+(stops.length===1?' planned stop':' planned stops')+' · '+
+        pending.length+(pending.length===1?' open check':' open checks')+' · '+edits.length+' flagged for edit.\n'+
         (pending.length?'Check the source for each update before packing.':'Check any edits against your source sheet.'), pending);
     case 'money': {
       const {positive,flagged,amount}=collections(subset);

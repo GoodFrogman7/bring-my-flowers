@@ -25,8 +25,31 @@ The launcher on Node 24 or 22.13+ uses the built-in SQLite module, with no separ
 
 After saving, **Owner rules** lets the operator record an approved instruction per type of check. Clear an instruction to remove it; confirm and save the revised set. The current rules appear on matching reviews, including older dates, and under **Our rules** in Ask. They never decide a check, record a receipt, or train a model. Approval is self-attested, not an authenticated owner signature. Treat one-off decisions separately.
 
+## Connect the owner console
+
+To try this with no setup, open a fictional example. Ask **Who needs renewal?** or **Pending balances** and choose **Open Operations**. Compare the result with **Show collections** on the daily route. The sample records are invented for practice.
+
+For a shop using the SQLite owner console, run both updated interfaces locally on the same PC. The standalone ZIP contains the Daylist reader, not the owner server. A shop using only a delivery spreadsheet has no historical subscription ledger until it connects an export. Do not infer it from route data.
+
+1. Save or reopen the intended workday with the launcher. Open **Operations** and copy the workspace code.
+2. In the correct business's updated owner console on the same PC, click **Export for Daylist** on Overview, paste the code and confirm the destination. This produces a private, unencrypted JSON file. Use a local folder outside sync. The file contains names, IDs, plan names, zones, slots, amounts and dates; it excludes phone, address and chat fields.
+3. In Daylist's Operations panel, choose that file. Check the business, date and counts. Confirm to replace only this workspace's snapshot. Repeat after source changes. The workspace code is a label, **not authentication or proof of origin**. Use only trusted files. Never label a different business's export with this code.
+4. Read the source notes. An export timestamp is not evidence of recent inputs. **Subscriptions** lists individual contracts. **Renewal checks** uses the console's active subscriptions with the latest scheduled date in the previous 21 days. Verify the outcome and explicit permission, especially gifts. **Pending balances** sums positive pending cycles of active subscriptions by customer, not one-time orders, daily collections or receipts.
+5. **Visits** includes the export day and the next seven India dates. It honors schedule overrides, holds and cancellations and excludes completed visits. Use a current non-preview export to preview a new day. Verify the full schedule, outstanding notes and any conditional instructions in the owner console. Daylist drafts include only ID, name, zone, slot and listed collection. They never become a final sheet or change the console's records.
+
+Try “Subscription for #007”, “Next delivery for #007”, “Balance for #007”, or “Delivery plan for tomorrow”. Use the exact ID. Totals cover the selected snapshot, not just the search results. Questions outside these scopes may need the full owner console.
+
+### ADR: local read-only handoff (accepted, 2026-12-16)
+
+**Context:** the portable launcher must work without a native console dependency or a live server. Multiple workspaces can contain the same customer ID. **Decision:** the owner console creates a bounded projection in a single read transaction, reusing its schedule, renewal, pending-collection and freshness logic. The local launcher validates the destination, record shape and version before storing one snapshot per business. The language model receives no operations file or SQL access.
+
+**Alternatives:** a shared database gives fresher reads but exposes live state and ties the portable reader to the console schema. A continuously running API adds another service, pairing and failure modes. A file keeps these concerns separate at the cost of manual refresh and a private copy to protect. It is not signed or suitable for untrusted transfer. Revisit automatic refresh only with explicit pairing, revocation and source freshness checks.
+
+**Verification:** query-only fixture tests exercise date changes, holds, payment states, renewal boundaries and ID matching. HTTP tests cover export confirmation, cross-origin rejection and omitted contact fields. Package tests cover restart, wrong business, refresh ordering and unchanged decisions. These tests do not establish real-world schedule accuracy or an operator's onboarding time.
+
 ## How it works
 
+    Owner console → explicit private snapshot → Operations → optional day draft
     Browser: local spreadsheet → mapped roster + notes → review → private export
                                               ↕
                           optional loopback launcher → local SQLite (explicit saves)

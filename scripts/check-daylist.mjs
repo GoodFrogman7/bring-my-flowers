@@ -72,6 +72,11 @@ const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
 let a,b;
+const source=(shop)=>({
+  format:'daylist-ops-1',workspace:shop.id,shop:'Kitchen',asOf:date,exportedAt:'2026-12-18T03:00:00.000Z',
+  preview:false,warnings:[],visits:[],balances:[{id:'007',name:'Bee',paise:12345}],
+  subscriptions:[{id:'007',name:'Bee',ref:1,status:'ACTIVE',plan:'Weekly',gift:false,renewalAfter:null}]
+});
 try {
   await launch(async post=>{
     assert.deepEqual(await post(list),{shops:[]});
@@ -86,6 +91,14 @@ try {
     await post({...approve,name:'Dairy',confirmed:true},409);
     a.version=(await post({...approve,confirmed:true})).version;
     await post({...approve,confirmed:true},409);
+    const attach={...a,name:'Kitchen',action:'attach',operations:source(a),confirmed:true};
+    await post({...attach,confirmed:false},400);
+    await post({...attach,...b,name:'Dairy'},400);
+    await post({...attach,operations:{...source(a),workspace:b.id}},400);
+    a.version=(await post(attach)).version;
+    await post(attach,409);
+    await post({...attach,...a},409);
+    await post({...attach,...a,operations:{...source(a),exportedAt:'2026-12-17T01:00:00.000Z'}},409);
     assert.notEqual(a.id,b.id);
     await post({...create,day:makeDay('  KITCHEN ','Other')},409);
     await post({...create,...a,update:true,day:second},409);
@@ -98,6 +111,12 @@ try {
   await launch(async post=>{
     const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
     const rules=(shop,name)=>post({...shop,name,action:'rules'});
+    const operations=(shop,name)=>post({...shop,name,action:'operations'});
+    assert.deepEqual((await operations(a,'Kitchen')).operations,source(a));
+    assert.equal((await operations(b,'Dairy')).operations,null);
+    const refreshed={...source(a),exportedAt:'2026-12-18T04:00:00.000Z',balances:[]};
+    a.version=(await post({...a,name:'Kitchen',action:'attach',operations:refreshed,confirmed:true})).version;
+    assert.deepEqual((await operations(a,'Kitchen')).operations,refreshed);
     assert.deepEqual((await rules(a,'Kitchen')).notes,{Payment:'Check the bank reference.'});
     assert.deepEqual((await rules(b,'Dairy')).notes,{});
     const change=async notes=>{
