@@ -62,7 +62,7 @@ export function classifyActiveValue(raw: unknown): { kind: RowKind; status: SubS
     case 'hole': // typo in the owner's sheet
       return { kind: 'SUBSCRIPTION', status: 'HOLD', isCurrent: true };
     case 'closed':
-      return { kind: 'SUBSCRIPTION', status: 'CLOSED', isCurrent: false };
+      return { kind: 'SUBSCRIPTION', status: 'CLOSED', isCurrent: true };
     case 'bouquet':
       return { kind: 'ONE_TIME', status: 'CLOSED', isCurrent: false };
     default:

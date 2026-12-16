@@ -51,6 +51,34 @@ const C = {
 };
 
 describe('importMaster', () => {
+  it('honors the latest explicit status, including closed accounts with a scheduled date',()=>{
+    const row=(id:string,active:string,when:string)=>masterRow({
+      [C.ACTIVE]:active,[C.DATE]:serial(when),[C.ID]:id,[C.NAME]:'Test '+id,
+      [C.DEL]:serial('2027-01-27'),[C.PACK]:1450,[C.REVENUE]:362.50
+    });
+    const file=writeMaster([
+      row('101','Closed','2027-01-15'),row('101','Active 1','2026-12-01'),
+      row('102','Closed','2027-01-15'),
+      row('103','Active 1','2027-01-15'),row('103','Closed','2026-12-01'),
+      row('104','Hold','2027-01-15'),row('104','Active 1','2026-12-01')
+    ]);
+    importMaster(db,file,{asOf:'2027-01-25'});
+    expect(db.prepare('SELECT status FROM subscriptions ORDER BY customer_id').pluck().all())
+      .toEqual(['CLOSED','CLOSED','ACTIVE','HOLD']);
+    expect(new Set(dueRows(db,'2027-01-27').map(r=>r.id))).toEqual(new Set(['103']));
+  });
+
+  it('keeps reviewed order and replacement feedback but rejects invalid IDs',()=>{
+    const order='RV-'+'1A'.repeat(12),replacement='RP-'+'2B'.repeat(12);
+    const book=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+      ['ID','Payment'],[order,200],[replacement.toLowerCase(),0],['RP-INVALID',20],[order+'F',199]
+    ]),'01-02-27');
+    const file=path.join(dir,'returned-feedback.xlsx');
+    XLSX.writeFile(book,file);
+    expect(importFeedback(db,file)).toMatchObject({rows:2,rowsWithoutId:2});
+    expect(db.prepare('SELECT customer_id FROM delivery_log ORDER BY id').pluck().all()).toEqual([order,replacement]);
+  });
   it('imports a weekly subscriber with cycles, deliveries, and restrictions', () => {
     const file = writeMaster([
       // older, renewed cycle

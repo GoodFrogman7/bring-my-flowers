@@ -68,6 +68,22 @@ From the project checkout with Node 22/24 and the locked dependencies installed:
 - Only distribute the allowlisted portable kit. Do not send source checkouts or the legacy console ZIP. The separate legacy modes have network adapters.
 - Before each release, check a local model if available, a model-free machine, a small screen, keyboard navigation and a private save/open round trip. All safety tests must pass: ambiguous identities, unsupported receipts, untrusted model output, duplicate decisions, stale drafts and late updates. Test count and synthetic examples are not evidence of customer use.
 
+## Synthetic rehearsal
+
+From the checkout, with Node 24 and the locked dependencies installed:
+
+- `npm run sandbox:pilot` runs the build, type checks, entire Vitest suite, HTTP review and final-download test, packaged restart and workspace checks, then ten simulated workdays.
+- `npm run sandbox:pilot -- --model` adds the local owner-assistant acceptance cases on a separate small fictional database. The test starts its own loopback Ollama service, disables cloud features and selects an already installed local model. Missing model or failed acceptance is a failed run, not a skip.
+- `npm run sandbox:pilot -- --quick --seed=113` replays another schedule and the package checks without repeating the entire test suite. The default seed is 27. A seed reproduces business inputs, not timings, timestamps or nondeterministic model behavior.
+
+Run one rehearsal at a time. The runner checks for 2 GiB free on the temporary volume (6 GiB with the model). Model inference can also use system memory and swap. To stage on a different disk, set `$env:DAYLIST_SCRATCH = 'D:\PrivateTestSpace'` in PowerShell to an **existing** private local folder. Only a new, uniquely named child is used and cleaned up; the reports stay in the checkout.
+
+Open the printed `index.html` inside `.pilot/rehearsals`. Its sibling `report.json` contains the individual assertions. No production files are needed. Each invocation uses a new temporary checkout; the runner only stages selected code, dependencies, the shipped handbook and test inputs. Its Node processes use a restricted environment, loopback socket guard and temporary storage. This is application isolation for trusted tests, not an OS firewall or a VM. The legacy `npm run sandbox` and `test:sandbox` commands are **different**: they make a copy of the real business database and are deliberately not invoked.
+
+The workload assumes 950 master records, including held and closed subscriptions. The mix and change rates are invented, not inferred from a customer database. A second in-memory calendar supplies the expected visits, independent of the SQL schedule. Simulated staff accept one skip, a bounded hold and one new order each day. Three cancellations arrive after finalization. The engine must keep earlier files unchanged, block stale drafts and retries, and preserve its state after a restart. Fault-injection copies are separate from the scored route. A feedback replay tests raw differences, not proof of cash or actual delivery.
+
+Manual actions and dates are scripted. Message patterns repeat; a safe “Unclear” is not counted as correctly categorized. A passing run is not evidence of adoption, time saved, conversion, revenue or production accuracy. Run a supervised shadow pilot with approved records to measure those. The master import in this scenario replaces only the synthetic baseline. **Never rerun the importer on a live database to apply a code fix.**
+
 ## Measuring a pilot
 
 Choose the operating days up front. Log the time the current process takes and time for the same work including assisted review and corrections. Keep negative results and missed days. Record staff-confirmed catches separately from flags. Count paid software pilots separately from the shop's own subscribers and collections.

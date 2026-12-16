@@ -102,7 +102,10 @@ export function importFeedback(db: BusinessDb, workbookPath: string): FeedbackIm
       report.tabs++;
 
       for (const cells of grid.slice(1)) {
-        const customerId = normalizeCustomerId(idCol >= 0 ? cells[idCol] : '');
+        // Reviewed orders and replacements have their own IDs. Accept only
+        // their exact generated format here, not as new Master subscribers.
+        const rawId = textAt(cells,idCol);
+        const customerId = /^R[VP]-[0-9A-F]{24}$/i.test(rawId) ? rawId.toUpperCase() : normalizeCustomerId(rawId);
         if (!customerId) {
           report.rowsWithoutId++;
           continue;

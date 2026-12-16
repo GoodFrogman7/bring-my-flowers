@@ -144,7 +144,7 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     if (report.warnings.length < 200) report.warnings.push(msg);
   };
 
-  const byCustomer = new Map<string, { rows: MasterRow[]; status: string }>();
+  const byCustomer = new Map<string, MasterRow[]>();
   const oneTimeRows: MasterRow[] = [];
 
   for (const row of rows) {
@@ -164,9 +164,8 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
       continue;
     }
 
-    const group = byCustomer.get(rawId) ?? { rows: [], status: 'ACTIVE' };
-    group.rows.push(row);
-    if (activeInfo.isCurrent) group.status = activeInfo.status;
+    const group = byCustomer.get(rawId) ?? [];
+    group.push(row);
     byCustomer.set(rawId, group);
     report.subscriptionRows++;
   }
@@ -204,10 +203,13 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
 
     for (const [customerId, group] of byCustomer) {
       // The newest row (by renewal date, then sheet order) supplies the current customer and subscription.
-      const sorted = [...group.rows].sort((a, b) =>
+      const sorted = [...group].sort((a, b) =>
         serialToDate(cell(a, COL.DATE)).localeCompare(serialToDate(cell(b, COL.DATE))) || a.rowNumber - b.rowNumber
       );
       const latest = sorted[sorted.length - 1];
+      // A closed subscription is an explicit state, not a historical renewal.
+      // Respect renewal chronology even if someone reorders the source rows.
+      const current = [...sorted].reverse().map(row=>classifyActiveValue(cell(row,COL.ACTIVE))).find(s=>s.isCurrent);
 
       insertCustomer.run(
         customerId,
@@ -238,7 +240,7 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
         text(latest, COL.DAY),
         frequency === 'BIWEEKLY' ? secondWeekday(latest) : '',
         text(latest, COL.TIME_SLOT),
-        group.status,
+        current?.status ?? 'ACTIVE',
         isCorporate ? 1 : 0,
         isGift ? 1 : 0
       ).lastInsertRowid as number;

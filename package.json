@@ -35,6 +35,7 @@
     "ai:export-examples": "ts-node scripts/export-ai-examples.ts",
     "evidence:whatsapp": "ts-node scripts/validate-whatsapp-evidence.ts",
     "sandbox": "ts-node scripts/business-sandbox.ts",
+    "sandbox:pilot": "node scripts/rehearse.mjs",
     "test:sandbox": "ts-node scripts/business-sandbox.ts --smoke",
     "install:console": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-business-console.ps1",
     "make:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-release.ps1",
