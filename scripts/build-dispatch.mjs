@@ -1,0 +1,32 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { rolldown } from 'rolldown';
+
+const bundle = await rolldown({input:'pilot/app.js', platform:'browser'});
+try {
+  const {output} = await bundle.generate({format:'iife'});
+  const [chunk] = output;
+  if (output.length !== 1 || chunk.type !== 'chunk' || chunk.imports.length ||
+      chunk.dynamicImports.length || /<\/script/i.test(chunk.code)) {
+    throw Error('Offline page must contain one self-contained script.');
+  }
+  const template = await readFile('pilot/index.html','utf8');
+  const script = chunk.code.replace(/\r\n/g, '\n');
+  const hash = createHash('sha256').update(script).digest('base64');
+  const html = template.replace('SCRIPT_HASH',hash).replace('/* PILOT_JS */',()=>script);
+  await mkdir('release/Daylist',{recursive:true});
+  await writeFile('release/Daylist/Daylist.html',html);
+} finally {
+  await bundle.close();
+}
+const server = await rolldown({input:'scripts/daylist.ts', platform:'node',external:['encoding']});
+try {
+  await server.write({format:'cjs',file:'release/Daylist/daylist.cjs'});
+} finally { await server.close(); }
+const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conversions/LICENSE.md'];
+const notices = await Promise.all(licenses.map(async name => name+'\n'+await readFile('node_modules/'+name,'utf8')));
+notices.push('tr46 0.0.3 · MIT · Sebastian Mayr\n'+notices[1].slice(notices[1].indexOf('Permission is hereby granted')));
+await writeFile('release/Daylist/NOTICE.txt', notices.join('\n\n'));
+await writeFile('release/Daylist/Open Daylist.cmd', await readFile('pilot/open.cmd'));
+await writeFile('release/Daylist/Start here.txt', await readFile('pilot/Start here.txt'));
+console.log('Ready: release/Daylist/Open Daylist.cmd (local AI) or Daylist.html (offline tools).');

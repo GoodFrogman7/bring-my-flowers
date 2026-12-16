@@ -32,8 +32,7 @@ $copyItems = @(
   'dist',
   'src',
   'scripts',
-  'config',
-  'docs'
+  'config'
 )
 
 foreach ($item in $copyItems) {
@@ -41,6 +40,13 @@ foreach ($item in $copyItems) {
   if (-not (Test-Path $src)) { continue }
   $dest = Join-Path $OutDir $item
   Copy-Item $src $dest -Recurse -Force
+}
+
+# Do not bundle private handoff material, fundraising drafts or shop assets.
+$docDir = Join-Path $OutDir 'docs'
+New-Item -ItemType Directory -Path $docDir -Force | Out-Null
+foreach ($name in @('OWNER-CONSOLE.md','SETUP.md','TROUBLESHOOTING.md')) {
+  Copy-Item -LiteralPath (Join-Path $ProjectRoot "docs\$name") -Destination $docDir
 }
 
 foreach ($dir in @('data', 'sessions', 'logs', 'backups\whatsapp-session')) {

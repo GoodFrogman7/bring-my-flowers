@@ -32,3 +32,11 @@ data/*.lock
 # Private local AI runtime reports, examples, and model benchmark output.
 .local-ai/
 sandbox/owner-agent-import/
+
+# Local pilot records & fundraising drafts are never release materials.
+data/
+sessions*/
+output/playwright/
+.playwright-cli/
+docs/YC-*.md
+.pilot/

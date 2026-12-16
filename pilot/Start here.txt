@@ -1,0 +1,33 @@
+DAYLIST  |  Your local dispatch assistant
+
+1. Unzip to a folder on your computer, outside cloud sync.
+2. Double-click Open Daylist.cmd on Windows. Keep the terminal open. Press
+   Ctrl+C there to stop the local model service when finished.
+   Or just open Daylist.html in your browser for the offline version.
+
+One-minute trial
+- Try examples: choose flowers, meals or milk. All names are fictional.
+- Click Plan my day. Open a source line and check the original message.
+- Ask “Show collections” or “kiski delivery rokni hai?”
+- Type “Skip #A17 this week” in the flower example. Preview it. No order
+  changes automatically. Verify the date and customer before deciding.
+
+Your own list
+- New workday > business name and delivery date > Type a stop.
+  Or paste columns from Excel with their headers: ID and Name; optionally
+  Zone, Time Slot and Collect. Use aliases. Example:
+  ID | Name | Zone | Time Slot | Collect
+  A01 | Fern | North | 9 am | 250
+  A02 | Sky | West | 11 am | 0
+- Click Open workday. Add a staff note, e.g. "Aaj #A01 mat bhejna".
+- Review the checks. Correct the real schedule separately. Do not dispatch
+  from this tool or use a message as a payment receipt.
+- Save day downloads a PRIVATE, unencrypted JSON file. Opening a new day
+  or reloading loses unsaved work. Open day resumes your saved copy.
+  Only the counts summary excludes names and messages. Printouts are private.
+
+Local tools need a modern browser only. For extra language help the Windows
+launcher uses Node 22/24 and Ollama with installed local weights, such as
+llama3.2:3b. No model is downloaded. Without these, use the browser tools.
+The model can misunderstand. Check the selected source every time.
+Current settings: India dates, rupee collection amounts, one workday per file.

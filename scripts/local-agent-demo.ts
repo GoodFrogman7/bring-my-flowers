@@ -78,9 +78,65 @@ async function runSmoke(base: string, db: BusinessDb, today: string, model: stri
   console.log('Passed local model lookups, a follow-up, and a read-only staff update preview.');
 }
 
+/** Exercise the same HTTP edges the operator clicks. No provider or shop DB. */
+async function checkReviewWorkflow(base: string, today: string): Promise<void> {
+  const date = addDays(today, 1);
+  const request = async (route: string, body?: object, expected = 200) => {
+    const res = await fetch(base + '/api/' + route, {
+      ...(body ? {method: 'POST', headers: {'content-type': 'application/json', origin: base},
+        body: JSON.stringify(body)} : {}),
+      signal: AbortSignal.timeout(15000)
+    });
+    const result = await res.json() as any;
+    assert.equal(res.status, expected, route + ': ' + (result.error || res.status));
+    return result;
+  };
+  const snapshot = () => request('preparation?date=' + date);
+  const finalize = (token: string, code = 200) => request('preparation/finalize', {date, token}, code);
+  const initial = await snapshot();
+  assert.equal(initial.enabled, true);
+  assert.equal(initial.rows.length, 2);
+  await request('updates', {text:'Skip one week for Noor Fern'}, 201);
+  assert.match((await finalize(initial.token, 409)).error, /draft changed/i);
+  await request('preparation/stage', {date});
+  assert.equal((await request('preparation/stage', {date})).staged, 0);
+  const draft = await snapshot();
+  assert.deepEqual(draft.rows, initial.rows);
+  assert.equal(draft.pending, 1);
+  assert.match((await finalize(draft.token, 409)).error, /pending/i);
+  const proposal = draft.proposals[0];
+  assert.equal(proposal.customer_id, '90002');
+  assert.equal(proposal.action, 'SKIP');
+  const decision = {decision:'APPLY', reason:'Fictional operator verified one week for #90002'};
+  await request('preparation/proposals/' + proposal.id, decision);
+  await request('preparation/proposals/' + proposal.id, decision, 409);
+  const reviewed = await snapshot();
+  assert.deepEqual(reviewed.rows.map((r: {id:string}) => r.id), ['90003']);
+  const final = await finalize(reviewed.token);
+  assert.equal((await finalize(reviewed.token)).id, final.id);
+  const download = async () => {
+    const res = await fetch(base + '/api/preparation/final/' + final.id);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition') || '', /PREVIEW-/);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const bytes = await download();
+  const xlsx = await import('xlsx');
+  // SheetJS attaches cursor helpers to its input; preserve the original bytes.
+  const book = xlsx.read(Buffer.from(bytes), {type: 'buffer'});
+  const rows = xlsx.utils.sheet_to_json<unknown[]>(book.Sheets.Sheet1, {header: 1});
+  assert.deepEqual(rows.slice(1).map(r => String(r[0])), ['90003']);
+  await request('updates', {text:'Hold Ravi Bloom'}, 201);
+  assert.match((await finalize(reviewed.token, 409)).error, /draft changed/i);
+  assert.deepEqual(await download(), bytes);
+  console.log('Fictional pilot passed: 2 stops → pending skip blocked → 1 stop after review. Duplicate decision rejected, retry kept one version, late update preserved original download.');
+}
+
 async function main(): Promise<void> {
-  const smoke = process.argv.includes('--smoke');
-  const port = smoke ? 0 : Number(process.env.DEMO_PORT ?? 8789);
+  const pilotCheck = process.argv.includes('--pilot-check');
+  const smoke = pilotCheck || process.argv.includes('--smoke');
+  // Keep the disposable demo separate from the private preview on 8789.
+  const port = smoke ? 0 : Number(process.env.DEMO_PORT ?? 8791);
   assert.ok(Number.isInteger(port) && port >= 0 && port <= 65535, 'DEMO_PORT must be an integer from 0 to 65535.');
   const previousDir = process.cwd();
   const demoDir = mkdtempSync(join(tmpdir(), 'bmf-local-agent-'));
@@ -113,6 +169,7 @@ async function main(): Promise<void> {
   const { startDashboard } = await import('../src/dashboard/dashboard');
   const { GroupUpdatesScheduler } = await import('../src/scheduler/groupUpdates');
   const { insertGroupMessage } = await import('../src/business/groupUpdates');
+  const { enableAssistedReview } = await import('../src/business/preparation');
   const { DashboardMessageSender } = await import('../src/bot/dashboardSender');
   const model = process.env.OLLAMA_MODEL || 'llama3.2:3b';
   const localModel = new LocalOllama(process.env.OLLAMA_ENDPOINT || 'http://127.0.0.1:11434', model);
@@ -121,10 +178,11 @@ async function main(): Promise<void> {
   let server: Server | undefined;
   try {
     seedDemo(db, today);
+    enableAssistedReview(db);
     const assistant = new GroupAssistant({ db, sender: new DashboardMessageSender(), groupJid: 'demo', localModel });
     const scheduler = new GroupUpdatesScheduler({ db, delSheetDir: sheetDir, today: () => today });
     server = startDashboard({
-      db, port, inputMode: 'dashboard', today: () => today, delSheetDir: sheetDir,
+      db, port, inputMode: 'dashboard', previewMode: true, today: () => today, delSheetDir: sheetDir,
       qaMode: `Local Ollama (${model}) · demo`,
       answer: (question, date) => assistant.answer(question, date),
       answerDetailed: (question, date, history) => assistant.answerDetailed(question, date, history),
@@ -135,7 +193,9 @@ async function main(): Promise<void> {
     });
     await once(server, 'listening');
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    if (smoke) {
+    if (pilotCheck) {
+      await checkReviewWorkflow(base, today);
+    } else if (smoke) {
       await runSmoke(base, db, today, model);
     } else {
       console.log(`Demo console with fictional records • ${base}\nOpen “Ask the bot” and try “How much does Mira Petal owe?” or “Preview: Hold Mira Petal”.\nPress Ctrl+C to discard the demo.`);

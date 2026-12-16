@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-local="off">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_HASH'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daylist · Local delivery assistant</title>
+<style>
+:root{--ink:#162f2b;--dim:#50645e;--line:#dce2da;--paper:#f6f6ee;--jade:#005946;--tea:#e2f1e6;--rust:#893916;--sun:#f9df98}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Segoe UI",Arial,sans-serif}
+h1,h2,h3,p,blockquote{margin:0}a{color:inherit}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;text-align:center;background:#fff;border:1px solid #bdcbbf;border-radius:9px;padding:10px 16px;font-weight:600;transition:background .12s}
+button:hover{background:var(--tea)}button:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #c18c26;outline-offset:3px}
+button.primary{background:var(--jade);border-color:var(--jade);color:white}button.primary:hover{background:#123e33}button:disabled{opacity:.5;cursor:default}
+[hidden]{display:none!important}.wrap{max-width:1180px;width:92%;margin:auto}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.spread{justify-content:space-between}
+nav{background:#123d33;color:white}nav .wrap{min-height:66px;padding:12px 0}.brand{font-size:20px;letter-spacing:-.7px;font-weight:650;gap:9px}
+.brand svg{width:32px;color:#d8ed93}.small{font-size:13px}.dim{color:var(--dim)}.local{font-size:13px;color:#e0eddb}.dot{display:inline-block;border-radius:100%;width:8px;height:8px;background:#b6dc74;margin-right:6px}
+header{padding:32px 0 24px}h1{font:normal clamp(36px,4vw,54px)/1.1 Georgia,serif;letter-spacing:-1.8px;margin:10px 0}h2{font-size:22px;letter-spacing:-.7px}.tag{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase}
+.badge{display:inline-block;border-radius:5px;padding:4px 9px;font-size:12px;font-weight:650;background:var(--tea);color:#145444}
+.example{background:var(--sun);color:#553c00}.flag{background:#fce9dd;color:var(--rust)}.neutral{background:#edf0f1;color:#45556a}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);background:#fff;border-radius:14px;margin-bottom:20px;overflow:hidden}
+.metric{padding:16px 22px}.metric+.metric{border-left:1px solid var(--line)}.metric strong{font-size:26px;display:block;line-height:1.35;font-variant-numeric:tabular-nums}.metric span{font-size:13px;color:var(--dim)}.metric:nth-child(3){background:#fff4dc;color:#7f4300}
+.layout{display:grid;grid-template-columns:minmax(285px,35%) minmax(0,1fr);gap:20px;align-items:start}.panel{background:#fff;border:1px solid var(--line);border-radius:15px;overflow:hidden;min-width:0}
+.queueHead{padding:19px 20px;border-bottom:1px solid var(--line)}#queue{max-height:500px;overflow-y:auto}
+.case{border-radius:0;width:100%;padding:16px 19px;display:block;text-align:left;border:none;border-bottom:1px solid var(--line);background:#fff}
+.case[aria-current=true]{background:#e9f4e9;box-shadow:inset 4px 0 var(--jade)}.case:last-child{border-bottom:0}.case strong{font-size:16px;display:block;margin:6px 0 2px}.case .snippet{display:block;font-weight:400;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pad{padding:24px}.focus{display:grid;gap:17px}.focus h2{font-size:26px}.quote{background:#f4f5ef;padding:15px 18px;border-radius:10px}.quote blockquote{font:21px/1.4 Georgia,serif;margin:5px 0}
+.cardrow{padding:12px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.cardrow b{display:block}
+.tagline{font-size:12px;letter-spacing:.08em;color:var(--dim);text-transform:uppercase;font-weight:bold}
+#candidates{max-height:205px;overflow:auto}.focus, .case, .record{overflow-wrap:anywhere}
+input,textarea{border:1px solid #adbfb3;padding:11px;border-radius:8px;background:white;min-width:0;width:100%;margin-top:6px}textarea{resize:vertical;font:14px/1.6 Consolas,monospace}
+summary{cursor:pointer;font-weight:600}details{margin-top:18px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 Consolas,monospace}
+footer{margin:18px 0 36px;padding:14px 0;border-top:1px solid var(--line)}.error{color:#a62916;font-weight:600}.record{margin:14px 0;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.dialog{width:min(760px,94%);max-height:90vh;border:0;border-radius:16px;color:inherit;padding:26px}.dialog::backdrop{background:#0f2c25a6}.stack{display:grid;gap:16px}
+@media(max-width:760px){.layout{grid-template-columns:1fr;gap:12px}.metrics{grid-template-columns:1fr 1fr;margin-bottom:12px}.metric{padding:10px 15px}.metric strong{font-size:22px}.metric:nth-child(3){border-left:0}.metric:nth-child(n+3){border-top:1px solid var(--line)}.pad{padding:16px}.local{font-size:12px}.case{padding:10px 15px}.queueHead{padding:12px 15px}#queue{max-height:180px}.quote blockquote{font-size:19px}header{padding:20px 0}.cardrow{grid-template-columns:1fr 1fr}.wrap{width:94%}button{padding:10px 12px}.row{gap:8px}.brand{font-size:18px}}
+@media print{body{background:white}nav,header,.metrics,.layout,footer,details,.dialog button,.dialog::backdrop{display:none!important}body:has(dialog[open]){overflow:visible}dialog[open]{position:static;max-height:none;width:100%;overflow:visible} .record{break-inside:avoid}}
+.bar{background:transparent;border-color:#659386;color:white;padding:7px 12px;font-size:14px}.bar:hover{background:#285749}
+header{padding:25px 0 10px}h1{font-size:clamp(32px,4vw,45px);overflow-wrap:anywhere}
+.tabs{border-bottom:1px solid #c9d4cb;margin-bottom:18px}.tabs button{background:transparent;border:0;color:var(--dim);border-bottom:3px solid transparent;border-radius:0;padding:11px}
+.tabs [aria-pressed=true]{border-color:var(--jade);color:var(--jade)}.tabs #badge{display:inline-block;padding:0 6px;margin-left:3px;border-radius:10px;background:var(--sun);color:#553c00;font-size:13px}
+.agentGrid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(280px,1fr);gap:18px}.stack{align-content:start}
+.agentBox{padding:26px}.askBar{flex-wrap:nowrap;border:1px solid #9db6ab;border-radius:13px;padding:7px;background:white}
+.askBar:focus-within{box-shadow:0 0 0 3px #f1d18b}.askBar input{font-size:17px;margin:0;flex:1;border:0;outline:0}.chips{gap:7px}.chips button{border-radius:30px;padding:6px 11px;font-size:13px;color:#175843}
+.answer{background:#f2f6ed;padding:18px;border-radius:12px;min-height:140px;overflow-wrap:anywhere}
+#reply{font-size:18px;line-height:1.45;margin:10px 0;white-space:pre-wrap;max-height:250px;overflow:auto}
+#sources{max-height:160px;overflow-y:auto;gap:6px;padding:4px}#sources button{border-color:#bbd0c0;font-size:13px;padding:5px 9px;color:#165441;overflow-wrap:anywhere;text-align:left}
+.today{background:#fffdf6}.priority{background:transparent;width:100%;text-align:left;display:block;padding:14px 0;border:0;border-top:1px solid var(--line);border-radius:0;overflow-wrap:anywhere}
+.priority strong{display:block;font-size:17px;margin:5px 0 2px}.priority .small{font-weight:400}.priority:hover{background:#f5f4e8}
+.routeCard{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:left;width:100%;gap:10px;overflow-wrap:anywhere;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.routeCard b,.routeCard small{display:block}.routeCard.highlight{background:#fbebbd}.routeCard small{font-weight:400;color:var(--dim)}
+#routeRows{max-height:55vh;overflow:auto}.stack label{font-weight:500}
+@media(max-width:850px){.agentGrid{grid-template-columns:1fr}.agentBox{padding:16px}.askBar input{font-size:16px;padding:6px}.tabs button{padding:8px 6px;font-size:14px}.tabs .row{gap:4px}#reply{font-size:16px}.routeCard{grid-template-columns:1fr 1fr;padding:12px 6px}.bar{font-size:13px;padding:6px}.brand svg{width:24px}.askBar .primary{padding:10px}.agentBox h2{font-size:20px}}
+@media(max-width:510px){.local{display:none}.tabs{gap:3px}.tabs button{font-size:13px;padding:8px 4px}.tabs #badge{margin-left:0}header{padding-top:16px}.chips button{font-size:12px;padding:6px 9px}h1{margin-bottom:5px}.pad{padding:15px}}
+@media print{.agentGrid,.tabs,#review,#route{display:none!important}}
+</style>
+</head>
+<body>
+<nav><div class="wrap row spread"><div class="brand row"><svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3.1" stroke-linecap="round"><path d="M16 16C3 16 3 3 16 16C16 2 29 2 16 16C30 16 30 29 16 16C16 30 3 30 16 16Z"/><circle cx="16" cy="16" r="14" stroke-width="1"/></svg>Daylist</div>
+<div class="row"><div class="local"><span class="dot"></span>This device only</div>
+<button class="bar" id="restore">Open day</button><input type="file" accept=".json" id="file" hidden>
+<button class="bar" id="saveDay">Save day</button></div></div></nav>
+<main class="wrap">
+<header class="row spread">
+<div><div class="row"><span class="badge example" id="mode"></span><span id="date" class="tagline"></span></div>
+<h1 id="shop">Before the van leaves</h1></div>
+<div class="row"><button id="sample">Try examples</button><button id="open" class="primary">+ New workday</button></div>
+</header>
+<div class="row spread tabs"><div class="row" role="group" aria-label="Workspace">
+<button data-view="ask">Ask Daylist</button><button data-view="review">Review <span id="badge"></span></button><button data-view="route">Route</button>
+</div><button id="add">+ Add update</button></div>
+<section id="ask" class="agentGrid">
+<div class="panel agentBox stack">
+<div class="row spread"><h2>What needs attention?</h2><span id="engine" class="badge">Local tools</span></div>
+<form class="askBar row" id="askForm" autocomplete="off">
+<input type="text" id="question" aria-label="Ask about this workday" maxlength="500" spellcheck="false" placeholder="Ask about a stop, a payment or a route…" required>
+<button class="primary" id="askButton">Ask →</button></form>
+<div class="row chips" id="prompts"></div>
+<div class="answer" aria-live="polite">
+<div id="asked" class="tagline"></div><p id="reply"></p>
+<div id="sources" class="row"></div></div>
+<span class="dim small" id="method"></span>
+</div>
+<div class="panel pad stack today"><h2>Before dispatch</h2>
+<div id="priorities"></div>
+<button id="goReview" class="primary">Review updates →</button></div>
+</section>
+<section class="panel pad stack" id="route" hidden>
+<div class="row spread"><h2>Original route</h2><button id="reuse">Use list for another day</button></div>
+<p class="dim">Select a stop to ask about it. Edits remain separate from the original list.</p>
+<input id="find" type="search" aria-label="Search route" placeholder="Search by ID, alias or zone" autocomplete="off">
+<div id="routeRows"></div></section>
+<section id="review" hidden>
+<div class="metrics" aria-live="polite">
+<div class="metric"><strong id="stops"></strong><span>Route rows</span></div>
+<div class="metric"><strong id="total"></strong><span>Checks raised</span></div>
+<div class="metric"><strong id="pending"></strong><span>To review</span></div>
+<div class="metric"><strong id="editCount"></strong><span>Flagged for edit</span></div>
+</div>
+<div class="layout">
+<section class="panel"><div class="queueHead row spread"><h2>Review queue</h2><span class="small dim" id="progress"></span></div>
+<div id="queue"></div></section>
+<section class="panel focus pad" id="detail">
+<div class="row spread"><h2 id="title" tabindex="-1"></h2><span id="kind"></span></div>
+<div class="quote"><span id="ref" class="tagline"></span><blockquote id="source"></blockquote></div>
+<div><div class="tagline">Possible route rows</div><div id="candidates"></div></div>
+<p class="dim" id="check"></p>
+<div id="triage" hidden><button type="button" id="interpret">Ask local AI about this note</button>
+<p class="small dim" id="hint" role="status"></p></div>
+<form class="stack" id="decision">
+<label><b>What did you verify?</b><input id="reason" maxlength="200" required pattern=".*\S.*" autocomplete="off" placeholder="e.g. Owner confirmed the skip for this run"></label>
+<div class="row"><button class="primary" value="edit">Flag for edit</button><button value="unchanged">No change needed</button><button id="undo" type="button">Reopen</button></div>
+</form>
+<p class="small dim" id="feedback" role="status"></p>
+</section>
+</div>
+</section>
+<details class="panel pad" id="raw"><summary>Inspect route &amp; original messages</summary><pre id="input"></pre></details>
+<footer class="row spread"><p class="dim small">Review only. No automatic edits, payments or messages. Save a private file to resume later.</p><button id="report">Review summary →</button></footer>
+</main>
+<dialog id="start" class="dialog">
+<form id="intake" class="stack" autocomplete="off">
+<div class="row spread"><h2>Start a workday</h2><button type="button" data-close>Close</button></div>
+<p>Use aliases, not customer details. Only use messages you have permission to check. The page holds your input in memory until reload. Starting a run replaces this review.</p>
+<div class="row"><label><b>Business name</b><input id="business" maxlength="60" placeholder="Your business" required></label>
+<label><b>Service date</b><input type="date" id="service" required></label></div>
+<div class="row spread"><b>Who is on the route?</b><button id="manual" type="button">+ Type a stop</button></div>
+<div hidden id="fields" class="stack quote"><div class="row"><label>ID<input id="code" placeholder="A01"></label><label>Name or alias<input id="alias" placeholder="Maple"></label></div><div class="row"><label>Zone<input id="area" placeholder="North"></label><label>Time slot<input id="slot" placeholder="9–11 am"></label><label>Collect (₹)<input inputmode="decimal" id="cash" placeholder="Leave blank if unknown"></label></div><button type="button" id="put">Add stop to list</button><p class="error" id="stopError" role="alert"></p></div>
+<label><b>Route rows</b> · Or paste from Excel with headers. ID and Name required; Zone, Time Slot and Collect optional. Tabs or | between columns.
+<textarea id="roster" rows="5" spellcheck="false" required placeholder="ID | Name | Zone&#10;B11 | Fern | West&#10;B12 | Maple | North"></textarea></label>
+<label><b>Staff updates</b> · One per line. Include #ID or an alias. Confirm dates yourself.
+<textarea id="updates" rows="4" spellcheck="false" placeholder="Optional · add notes now or later&#10;Skip #B11 this week&#10;Maple paid through UPI, please verify"></textarea></label>
+<div class="error" id="error" role="alert"></div>
+<div class="row"><button type="submit" class="primary">Open workday</button><button type="button" id="template">Use example inputs</button></div>
+</form></dialog>
+<dialog id="examples" class="dialog"><div class="stack"><div class="row spread"><h2>Choose a practice day</h2><button data-close>Close</button></div><p>These examples use fictional data and replace the current session.</p><div id="options" class="stack"></div></div></dialog>
+<dialog id="newMessage" class="dialog"><form id="messageForm" class="stack">
+<div class="row spread"><h2>Add a staff update</h2><button type="button" data-close>Close</button></div>
+<label>Use #ID or the alias from this list. One update at a time.<input required id="message" maxlength="1000" autocomplete="off" spellcheck="false" placeholder="Skip #A18 this week"></label>
+<p id="what"></p><p class="dim">Adding to Review does not change the original route.</p>
+<button class="primary" id="queueIt">Add to review</button></form></dialog>
+<dialog id="summary" class="dialog">
+<div class="stack">
+<div class="row spread"><h2>Review summary</h2><button data-close>Close</button></div>
+<p id="label"></p><pre id="numbers" class="quote"></pre>
+<p>Flags are decisions to check, not verified mistakes or savings. Apply confirmed edits in the original sheet. This review does not authorize dispatch.</p>
+<div class="row"><button id="save" class="primary">Save counts only</button><button id="print">Print private checklist</button></div>
+<div id="records"></div>
+</div></dialog>
+<script>/* PILOT_JS */</script>
+</body>
+</html>

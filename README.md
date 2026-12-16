@@ -1,6 +1,8 @@
 # Bring My Flowers
 
-The owner console runs the flower subscription business on SQLite. A local Ollama model helps the owner look up deliveries, balances, procurement and shop policies, and preview staff updates. The project also includes WhatsApp bots for customer ordering.
+**Start here: [Daylist](docs/DAYLIST.md)** is the local assistant for a day's delivery work. Try a fictional florist, dairy or meal route; ask what to check first, trace an update to a row, and prepare a handoff. No account, hosted inference or customer messages. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for optional on-device AI. Developers with dependencies installed: `npm run daylist`.
+
+The separate owner console models flower subscriptions on SQLite. It can look up deliveries, balances and shop policies and review updates. Other entry points include legacy messaging integrations. Do **not** use those networked modes for a local-only Daylist pilot.
 
 ## Current private preview
 
@@ -8,7 +10,7 @@ The `codex/business-local-ai` implementation preserves the three original commit
 
 On the configured PC, run `scripts/launch-local-ai.ps1 -OpenBrowser` or open **http://127.0.0.1:8789**. It uses a separate copy of the shop database. The original bot remains stopped. Questions return grounded local answers; changes enter a reviewed proposal. Older unresolved review items block finalization.
 
-Use `npm run ai:evaluate` for real-model application acceptance and `npm test` for automated regressions. The fictional demo below shares port 8789; run one console at a time.
+Use `npm run ai:evaluate` for real-model application acceptance and `npm run check:pilot` for local regressions, the fictional review-to-download test and Daylist package checks. The separate fictional console uses port 8791; never show the private preview during sales demos.
 
 ## Try the local owner assistant
 
@@ -20,7 +22,7 @@ ollama pull llama3.2:3b
 npm run demo:agent
 ```
 
-Open **http://127.0.0.1:8789** and choose **Ask the bot**. The demo has fictional customers and deliveries. Try “How much does Mira Petal owe?”, “How many deliveries are due today?”, then “And tomorrow?”. Try “Preview: Hold Mira Petal” to inspect the proposed change. Closing the demo discards its records.
+Open **http://127.0.0.1:8791** and choose **Ask the bot**. The demo has fictional customers and deliveries. Try “How much does Mira Petal owe?”, “How many deliveries are due today?”, then “And tomorrow?”. Try “Preview: Hold Mira Petal” to inspect the proposed change. Closing the demo discards its records.
 
 Run `npm run test:local-agent` for an end-to-end check of the model, database lookups and preview. Both commands use a model already downloaded to Ollama. They accept `OLLAMA_ENDPOINT` and `OLLAMA_MODEL` from the process environment.
 
