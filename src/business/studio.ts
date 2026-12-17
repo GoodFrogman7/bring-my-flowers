@@ -4,16 +4,28 @@ import {dispatchCheck} from './dispatchCheck';
 import {listedPaise} from './dayAgent';
 import {conversationGuard,dispatchSignals,invalidTag,replyLanguage,say,words,wantsBalance,wantsMoney} from './dayLanguage';
 import {money} from './dayOperations';
+import {fit,classifier,Predictor,Hint} from './fitLocal';
 
 export const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 export type Source=Fact & {title:string};
 export const ref=(r:Source)=>r.title+' · row '+r.row;
 export type Choice='approve'|'dismiss'|'reset';
 export type Review={key:string;choice:Choice;slot:string;reason:string};
-export type Audit=Review & {at:string;identity:string};
-export type Memory={data:Dataset;history:Audit[]};
+export type Audit=Review & {at:string;identity:string;features?:string[]};
+type Learners={action:Predictor;time:Predictor|null};
+export type Memory={data:Dataset;history:Audit[];learners?:Learners};
 type Issue={id:string;reason:string;sources:Source[];date?:string};
-export type Pattern={key:string;who:Source;weekday:number;examples:Source[];usual:string;decision?:Audit};
+export type Pattern={key:string;who:Source;weekday:number;examples:Source[];usual:string;decision?:Audit;hint?:Hint|null;time?:Hint|null};
+function patternSignals(p:Pattern){
+  return ['day: '+weekdays[p.weekday], 'timing: '+(p.usual?'consistent':'variable'),
+    ...(p.who.zone?['area: '+p.who.zone]:[]),...(p.usual?['prior slot: '+p.usual]:[])];
+}
+function learnHistory(history:Audit[]):Learners{
+  const rows=[...new Map(history.map(r=>[r.key,r])).values()].filter(r=>r.features&&r.choice!=='reset');
+  const slots=rows.filter(r=>r.choice==='approve'&&r.slot);
+  return {action:fit(rows.map(r=>({features:r.features!,label:r.choice}))),
+    time:new Set(slots.map(r=>r.slot)).size>40?null:fit(slots.map(r=>({features:r.features!,label:r.slot})))};
+}
 const byDate=(a:Source,b:Source)=>a.date!.localeCompare(b.date!);
 const signature=(r:Fact)=>JSON.stringify([r.id,r.name,r.zone,r.slot,r.status]);
 const amount=(v?:string)=>v?listedPaise(v):null;
@@ -85,6 +97,8 @@ export function study(memory:Memory,day:string){
   }
   const latest=new Map(memory.history.map(x=>[x.key,x]));
   const patterns:Pattern[]=[];
+  const suggest=memory.learners&&classifier(memory.learners.action);
+  const time=memory.learners?.time&&classifier(memory.learners.time);
   const history=matched.filter(v=>v.date!<day);
   for(const [k,list] of group(history,v=>v.id+':'+weekdayOf(v.date!))){
     const who=accounts.get(list[0].id)!;
@@ -97,7 +111,12 @@ export function study(memory:Memory,day:string){
     const usual=times.length===1?times[0]:'';
     const last=latest.get(k);
     const decision=last && last.identity===signature(who)&&last.choice!=='reset'?last:undefined;
-    patterns.push({key:k,who,weekday:weekdayOf(list[0].date!),examples,usual,decision});
+    const pattern:Pattern={key:k,who,weekday:weekdayOf(list[0].date!),examples,usual,decision};
+    if(!decision&&suggest){
+      pattern.hint=suggest(patternSignals(pattern));
+      pattern.time=time?.(patternSignals(pattern));
+    }
+    patterns.push(pattern);
   }
   patterns.sort((a,b)=>Number(b.weekday===weekdayOf(day))-Number(a.weekday===weekdayOf(day))||a.who.id.localeCompare(b.who.id));
   const direct=matched.filter(v=>v.date===day&&!outcome.has(key(v)));
@@ -113,8 +132,9 @@ export function decide(memory:Memory,day:string,raw:Review,at=new Date().toISOSt
   const reason=plain(raw.reason,180),slot=raw.choice==='approve'?plain(raw.slot,60):'';
   if(!reason || slot.includes('"'))throw Error('Enter a decision reason and a plain time window.');
   if(memory.history.length>=2000)throw Error('Workspace decision limit reached. Start a new business copy.');
-  const change:Audit={choice:raw.choice,key:p.key,slot,reason,at,identity:signature(p.who)};
-  return {data:memory.data,history:[...memory.history,change]};
+  const change:Audit={choice:raw.choice,key:p.key,slot,reason,at,identity:signature(p.who),features:patternSignals(p)};
+  const history=[...memory.history,change];
+  return {data:memory.data,history,learners:learnHistory(history)};
 }
 
 export function refresh(memory:Memory|null,input:Dataset):Memory{
@@ -133,7 +153,8 @@ export function refresh(memory:Memory|null,input:Dataset):Memory{
       resets.push({...previous,choice:'reset',slot:'',reason:'Register changed · review again',at:new Date().toISOString()});
     }
   }
-  return {data,history:memory.history.concat(resets)};
+  const history=memory.history.concat(resets);
+  return {data,history,learners:learnHistory(history)};
 }
 
 export type Study=ReturnType<typeof study>;

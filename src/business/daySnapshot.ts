@@ -1,5 +1,13 @@
 import {addDays} from './dates';
-import {dispatchCheck, Decision} from './dispatchCheck';
+import {dispatchCheck, Decision,Check} from './dispatchCheck';
+import {dispatchSignals} from './dayLanguage';
+
+/** Fixed signals only: never train on decision reasons, names, IDs or raw notes. */
+export function reviewSignals(item:Check){
+  const flags=dispatchSignals(item.source);
+  return ['kind: '+item.kind,'matches: '+Math.min(item.candidates.length,2),
+    ...Object.entries(flags).filter(([,v])=>v).map(([k])=>'signal: '+k)];
+}
 
 export type DayInput = {shop:string; date:string; roster:string; updates:string; origin?:'studio'};
 type RecordEntry = Decision & {index:number; source:string};

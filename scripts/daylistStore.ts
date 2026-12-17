@@ -1,12 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {readSnapshot, Snapshot, validDate} from '../src/business/daySnapshot';
+import {readSnapshot, Snapshot, validDate,reviewSignals} from '../src/business/daySnapshot';
+import {fit,Example} from '../src/business/fitLocal';
 import {checkLayout,Layout} from '../src/business/dayImport';
 import {validateRules} from '../src/business/dayRules';
 import {Operations,validateOperations} from '../src/business/dayOperations';
 import {decide,refresh,Memory,Review} from '../src/business/studio';
 import type {Dataset} from '../src/business/studioImport';
+import {Archive,Grid,Lesson,Task,appendRecords,newArchive,startTraining,correct,toggleWatch,Watch} from '../src/business/discovery';
 
 // Keep the portable launcher free of native modules and compatible with older
 // Node installs for which the browser tools and manual downloads still work.
@@ -21,7 +23,8 @@ interface Store {
 }
 const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string)=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
-type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'; id:string|null; date:string; version:number;
+type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'|'lab'|'reviewModel'; id:string|null; date:string; version:number;
+  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch';tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
   data:Dataset; review:Review;
   operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
@@ -38,6 +41,8 @@ function connect(folder:string) {
     'CREATE TABLE IF NOT EXISTS playbook (business_id TEXT PRIMARY KEY REFERENCES business(id), notes TEXT NOT NULL, approved TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS operations (business_id TEXT PRIMARY KEY REFERENCES business(id), exported_at TEXT NOT NULL, body TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS studio (business_id TEXT PRIMARY KEY REFERENCES business(id), body TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS discovery (business_id TEXT PRIMARY KEY REFERENCES business(id), body TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS review_examples (business_id TEXT REFERENCES business(id), date TEXT, examples TEXT NOT NULL, PRIMARY KEY(business_id,date));'+
     'CREATE TABLE IF NOT EXISTS workday (business_id TEXT REFERENCES business(id) NOT NULL, date TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(business_id,date));');
   return db;
 }
@@ -48,7 +53,7 @@ export function workspaceStore(folder:string) {
     try {
       db ??= connect(folder);
       if (req?.action==='list') {
-        const entries=db.prepare('SELECT id,name,version,layout,EXISTS(SELECT 1 FROM studio WHERE business_id=business.id) AS studio FROM business ORDER BY name_key').all();
+        const entries=db.prepare('SELECT id,name,version,layout,EXISTS(SELECT 1 FROM studio WHERE business_id=business.id) AS studio,EXISTS(SELECT 1 FROM discovery WHERE business_id=business.id) AS lab FROM business ORDER BY name_key').all();
         const days=db.prepare('SELECT date FROM workday WHERE business_id=? ORDER BY date DESC');
         return {status:200,data:{shops:entries.map(b=>({...b,
           layout:b.layout && checkLayout(JSON.parse(String(b.layout))),
@@ -56,17 +61,25 @@ export function workspaceStore(folder:string) {
         }))}};
       }
       if (!req || (req.id!==null && typeof req.id!=='string')) return bad;
-      if(req.action==='studio'||req.action==='connect'||req.action==='teach'){
+      if(req.action==='reviewModel'&&req.id&&validDate(req.date)){
+        const current=db.prepare('SELECT version FROM business WHERE id=? AND name=?').get(req.id,req.name);
+        if(!current||current.version!==req.version)return conflict;
+        const previous=db.prepare('SELECT examples FROM review_examples WHERE business_id=? AND date<? ORDER BY date DESC LIMIT 60').all(req.id,req.date);
+        const data=previous.flatMap(r=>JSON.parse(String(r.examples)) as Example[]).slice(0,4000);
+        return {status:200,data:{model:fit(data)}};
+      }
+      if(req.action==='studio'||req.action==='connect'||req.action==='teach'||req.action==='lab'){
         if(!Number.isSafeInteger(req.version)||typeof req.name!=='string'||!req.name.trim()||
           req.name.trim()!==req.name||req.name.length>60||/[\u0000-\u001f]/.test(req.name))return bad;
-        const write=req.action!=='studio';
+        const lab=req.action==='lab';
+        const write=lab?req.op!=='read':req.action!=='studio';
         if(write && req.confirmed!==true)return bad;
         db.exec(write?'BEGIN IMMEDIATE':'BEGIN');
         let committed=false;
         try{
           const id=req.id??randomUUID();
           if(req.id===null){
-            if(req.action!=='connect'||req.version!==0)return bad;
+            if((lab?req.op!=='create':req.action!=='connect')||req.version!==0)return bad;
             const key=req.name.normalize('NFKC').replace(/\s+/gu,' ').toLowerCase();
             if(db.prepare('SELECT id FROM business WHERE name_key=?').get(key))
               return {status:409,data:{error:'Name already in use. Open that business first.'}};
@@ -75,6 +88,26 @@ export function workspaceStore(folder:string) {
           const row=db.prepare('SELECT version,layout,body FROM business LEFT JOIN studio ON business_id=id WHERE id=? AND name=?')
             .get(id,req.name);
           if(!row||row.version!==req.version)return conflict;
+          if(lab){
+            const record=db.prepare('SELECT body FROM discovery WHERE business_id=?').get(id);
+            let archive:Archive|null=record?JSON.parse(String(record.body)):null;
+            if(write){
+              try {
+                if(req.op==='create'&&!archive)archive=newArchive(req.tables);
+                else if(req.op==='train'&&archive)archive=startTraining(archive,req.task);
+                else if(req.op==='correct'&&archive)archive=correct(archive,req.lesson);
+                else if(req.op==='watch'&&archive)archive=toggleWatch(archive,req.watch);
+                else if(req.op==='append'&&archive&&req.tables.length===1)archive=appendRecords(archive,req.index,req.tables[0]);
+                else if(req.op==='reset'&&archive?.task)archive=newArchive(archive.tables);
+                else return bad;
+              }catch(e){return {status:400,data:{error:e instanceof TypeError?bad.data.error:(e as Error).message}};}
+              db.prepare('INSERT INTO discovery VALUES(?,?) ON CONFLICT(business_id) DO UPDATE SET body=excluded.body')
+                .run(id,JSON.stringify(archive));
+              db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(id);
+            }
+            db.exec('COMMIT');committed=true;
+            return {status:200,data:{id,name:req.name,version:req.version+Number(write),archive}};
+          }
           let memory:Memory|null=row.body?JSON.parse(String(row.body)):null;
           if(write){
             try{
@@ -172,6 +205,10 @@ export function workspaceStore(folder:string) {
         }
         db.prepare('INSERT INTO workday VALUES(?,?,?) ON CONFLICT(business_id,date) DO UPDATE SET body=excluded.body')
           .run(id,date,JSON.stringify(day));
+        const run=readSnapshot(day).result;
+        const examples=day.decisions.map(d=>({label:d.outcome,features:reviewSignals(run.cases[d.index])}));
+        db.prepare('INSERT INTO review_examples VALUES(?,?,?) ON CONFLICT(business_id,date) DO UPDATE SET examples=excluded.examples')
+          .run(id,date,JSON.stringify(examples));
         db.prepare('UPDATE business SET version=version+1,layout=coalesce(?,layout) WHERE id=?')
           .run(layout ? JSON.stringify(layout) : null,id);
         db.exec('COMMIT');

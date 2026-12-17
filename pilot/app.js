@@ -1,7 +1,8 @@
 import { dispatchCheck, parseStops, reviewCounts } from '../src/business/dispatchCheck';
 import { todayIST, addDays } from '../src/business/dates';
 import { askDay, followUp, priority } from '../src/business/dayAgent';
-import { readSnapshot } from '../src/business/daySnapshot';
+import { readSnapshot, reviewSignals } from '../src/business/daySnapshot';
+import {classifier} from '../src/business/fitLocal';
 import { asksForRules, describeRules } from '../src/business/dayRules';
 import { setupImport } from './import';
 import { operationsPanel } from './operations';
@@ -42,6 +43,18 @@ const samples = [example,{
 const decisions = new Map();
 let view = 'ask', conversation={}, lastReply, model = null, generation = 0;
 let input, result, selected, sample, studioSource;
+let pastLearned=null;
+function learnedHint(){
+  const hint=$('priorJudgment');
+  const item=result.cases[selected];
+  hint.hidden=true;hint.textContent='';
+  if(!pastLearned||!item||decisions.has(selected))return;
+  const resultHint=pastLearned.predict(reviewSignals(item));
+  if(!resultHint)return;
+  hint.hidden=false;
+  hint.textContent='From '+pastLearned.count+' earlier decisions · Similar checks tended to be '+
+    (resultHint.label==='edit'?'flagged for edits':'left unchanged')+'. Verify this source independently.';
+}
 const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 const storage=canPlan && document.documentElement.dataset.storage==='on';
 let active=null, draftShop=null, draftLayout=null, dirty=false;
@@ -55,6 +68,15 @@ function begin(data, isSample, restored = [], workspace=null, changed=!isSample,
   result = next;
   sample = isSample;
   active = sample ? null : workspace;
+  pastLearned=null;
+  const loaded=input;
+  if(active?.id&&storage){
+    const {id,version}=active;
+    workspaceRead({action:'reviewModel',id,version,name:input.shop,date:input.date}).then(({model})=>{
+      if(input!==loaded || active?.id!==id)return;
+      pastLearned={predict:classifier(model),count:model.samples};learnedHint();
+    }).catch(()=>{/* optional context, never block review */});
+  }
   draftShop = draftLayout = null;
   decisions.clear();
   prior.forEach((value,i)=>decisions.set(i,value));
@@ -143,6 +165,7 @@ function render(message = '') {
   if (!item.candidates.length) $('candidates').textContent = 'No ID or alias match. Check the original order.';
   $('candidates').scrollTop = 0;
   const existing = decisions.get(selected);
+  learnedHint();
   $('undo').hidden = !existing;
   $('reason').value = existing?.reason ?? '';
   $('feedback').textContent = message || (existing ? 'Reviewed. You can change or reopen this decision.' :
@@ -336,6 +359,7 @@ async function workspace(payload) {
   if(!res.ok) throw Error(response.error || 'Could not access the workspace. Export a private copy first.');
   return response;
 }
+const workspaceRead=workspace;
 if(storage){
   $('spaces').hidden=false;
   $('storageNote').textContent='Review only. No automatic edits, payments or messages. Save to this PC to return through Workspaces.';
@@ -345,7 +369,7 @@ $('persist').onclick=async()=>{
   if(sample || !dirty || !storage) return;
   const {id=null,version=0,update=false,pending=null}=active ?? {};
   if(!confirm((update?'Update ':'Save ')+input.shop+' · '+input.date+' on this PC?\n\n'+
-    'Stores your route, notes'+(pending?', column choices':'')+' and decisions unencrypted in your user folder (.daylist). Anyone using this account can read them.')) return;
+    'Stores your route, notes'+(pending?', column choices':'')+' and decisions unencrypted in .daylist. Saved decisions help train private suggestions for later days. Anyone using this account can read them.')) return;
   $('saving').showModal();
   try{
     const saved=await workspace({action:'save',id,version,update,layout:pending,day:snapshot()});

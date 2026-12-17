@@ -209,6 +209,7 @@ body[data-studio="on"] #deskTools,body[data-studio="on"] #deskView{display:none}
 <span class="dim small">Review guidance only. Always verify the original request.</span></aside>
 <div id="triage" hidden><button type="button" id="interpret">Ask local AI about this note</button>
 <p class="small dim" id="hint" role="status"></p></div>
+<div id="priorJudgment" class="sfBox small" hidden></div>
 <form class="stack" id="decision">
 <label><b>What did you verify?</b><input id="reason" maxlength="200" required pattern=".*\S.*" autocomplete="off" placeholder="e.g. Owner confirmed the skip for this run"></label>
 <div class="row"><button class="primary" value="edit">Flag for edit</button><button value="unchanged">No change needed</button><button id="undo" type="button">Reopen</button></div>

@@ -3,6 +3,7 @@ import {readDelimited} from '../src/business/dayImport';
 import {fields,columns,discover,guess,mapSheet,cleanDataset,service,plausible} from '../src/business/studioImport';
 import {study,insight,makePlan,decide,refresh,ref,weekdays} from '../src/business/studio';
 import {todayIST,addDays} from '../src/business/dates';
+import {discoveryLab} from './discovery';
 
 const $=id=>document.getElementById(id);
 const node=(tag,cls,...children)=>{
@@ -86,6 +87,8 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     const b=node('button',cls,text);b.type='button';b.onclick=()=>invoke(fn);return b;
   }
   const link=(text,fn)=>button(text,fn,'sfLink');
+  const lab=discoveryLab({page,error,node,div,stack,box,row,bold,small,heading,label,textInput,select,button,link,
+    badge,spread,invoke,workspace,storage,desk,exit:()=>show('start')});
   function switchMode(studio){
     document.body.dataset.studio=studio?'on':'off';
     $('studioTab').setAttribute('aria-pressed',String(studio));
@@ -141,14 +144,15 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     }));
     const welcome=div('studioLead',
       div('',node('span','tag','Business Studio  /  Local workspace'),
-        node('h1','', 'Turn your records into a daily plan.'),
-        node('p','dim','Bring your customer list, service history and feedback. Daylist finds recurring work and flags what needs your judgment.'),
-        row(button('Connect your files →',()=>show('map'),'primary'),button('Try a flower shop',()=>sample(0)))),
+        node('h1','', 'What’s happening in your business?'),
+        node('p','dim','Find connections, recurring work and exceptions in your tables. Teach a private model how you handle new cases.'),
+        row(button('Discover my data →',()=>lab.start(),'primary'),button('Try the learning demo',()=>lab.demo()))),
       div('sfIllustration',spread(node('span','tag','Example  /  Weekly service'),node('span','small','3 matching weeks')),
         node('h2','',weekdays[new Date(day+'T12:00Z').getUTCDay()]+' · Asha Bloom'),track,
         div('sfProof',bold('Suggest a 9 am visit?'),badge('You decide',true))));
     const spaces=div('stack');
-    page.append(welcome,spaces,spread(heading('Explore a business'),small('Fictional records · resets on exit')),
+    page.append(welcome,spaces,spread(heading('Recurring services'),row(button('Connect your files →',()=>show('map')),button('Try a flower shop',()=>sample(0)))),
+      small('Or explore fictional schedules · resets on exit'),
       div('sfCards',...examples.map(([type,name,desc],i)=>{
         const b=button('',()=>sample(i),'sfCard');
         b.append(node('span','tag',type+' ↗'),bold(name),small(desc));return b;
@@ -156,8 +160,9 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     if(storage)workspace({action:'list'}).then(({shops})=>{
       if(token!==epoch||!shops.length)return;
       spaces.append(heading('Saved on this PC'),div('sfCards',...shops.map(s=>{
-        const b=button('',()=>savedSpace(s),'sfCard');
-        b.append(bold(s.name),small((s.studio?'Open studio':'Connect history')+' · '+s.dates.length+' saved days →'));return b;
+        const b=button('',()=>s.lab?lab.start(s):savedSpace(s),'sfCard');
+        b.append(bold(s.name),small((s.lab?'Discovery & model':s.studio?'Open studio':'Connect history')+' · '+s.dates.length+' saved days →'));
+        return s.lab&&(s.studio||s.dates.length)?stack(b,link('Open service studio',()=>savedSpace(s))):b;
       })));
     }).catch(e=>{if(token===epoch)fail(e);});
   }
@@ -220,6 +225,9 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     const ledger=box(heading('Connected records'),...memory().data.tables.map(t=>spread(div('',bold(t.title),small(roleLabels[t.role])),badge(t.facts.length+' rows'))));
     const learning=box(heading('Decision history'),small('Only your explicit approvals change future drafts. You can reset a decision under Patterns.'));
     const changes=memory().history;
+    const learned=memory().learners;
+    if(learned)learning.append(small('Training records: '+learned.action.samples+' active choices · '+
+      (learned.time?.samples??0)+' time examples. Suggestions require at least two different outcomes.'));
     if(!changes.length)learning.append(small('No decisions yet.'));
     for(const entry of changes.slice(-10).reverse()){
       const [id,w]=entry.key.split(':');
@@ -289,6 +297,8 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
         small(p.examples.map(e=>e.date+' · '+(e.slot||'no slot')).join('   /   ')),
         evidence([p.who,...p.examples],'Why this suggestion?'));
       if(previous)card.append(div('sfBox',previous.reason+(previous.slot?' · '+previous.slot:'')));
+      if(p.hint||p.time)card.append(div('sfBox','Learned from prior decisions · '+
+        [p.hint?.label,p.time?.label].filter(Boolean).join(' · ')+'. Verify before choosing.'));
       const slot=textInput(previous?.slot??p.usual,'text',60);
       slot.placeholder='Leave blank if unknown';
       const reason=textInput('','text',180);reason.placeholder='Optional · e.g. confirmed morning shift';

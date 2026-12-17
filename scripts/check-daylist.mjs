@@ -72,6 +72,8 @@ const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
 let a,b,studioId,studioVersion;
+let trained,baseModel;
+const labRef=r=>({action:'lab',id:r.id,name:r.name,version:r.version,confirmed:true});
 const source=(shop)=>({
   format:'daylist-ops-1',workspace:shop.id,shop:'Kitchen',asOf:date,exportedAt:'2026-12-18T03:00:00.000Z',
   preview:false,warnings:[],visits:[],balances:[{id:'007',name:'Bee',paise:12345}],
@@ -124,9 +126,32 @@ try {
     studioVersion=approved.version;
     await post({...review,confirmed:true},409);
     await post({...review,confirmed:true,version:studioVersion,review:{...review.review,key:'missing:5'}},400);
+    assert.equal(approved.memory.learners.action.samples,1);
+    const setup={action:'lab',op:'create',name:'Bike workshop',id:null,version:0,
+      tables:[{title:'Intake',headers:['Asset ID','Fault','Team'],rows:['scratch','scratch','scratch','crack','crack','crack'].map((f,i)=>
+        ({row:i+2,cells:['B-'+i,f,i<3?'Paint':'Frame']}))}]};
+    await post(setup,400);
+    const fresh=await post({...setup,confirmed:true});
+    const train={...labRef(fresh),op:'train',task:{table:0,target:2,inputs:[1]}};
+    await post({...train,task:{table:0,target:2,inputs:[2]}},400);
+    const fitted=await post(train);
+    baseModel=fitted.archive.model;
+    trained=await post({...labRef(fitted),op:'correct',lesson:{row:2,label:'Frame'}});
+    assert.notDeepEqual(trained.archive.model.weights,baseModel.weights);
+    await post({...labRef(fitted),op:'correct',lesson:{row:3,label:'Frame'}},409);
+    await post({...labRef(trained),op:'read',id:b.id},409);
+    assert.equal((await post({...labRef(trained),op:'read',id:b.id,version:b.version,name:'Dairy'})).archive,null);
   });
   await launch(async post=>{
     const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
+    const restored=await post({...labRef(trained),op:'read'});
+    assert.deepEqual(restored.archive.model,trained.archive.model);
+    const undone=await post({...labRef(restored),op:'correct',lesson:{row:2,label:''}});
+    assert.deepEqual(undone.archive.model,baseModel);
+    const reviewModel={...a,name:'Kitchen',action:'reviewModel',date};
+    assert.equal((await post(reviewModel)).model.samples,0);
+    assert.equal((await post({...reviewModel,date:'2026-12-19'})).model.samples,1);
+    console.log('Local models: restart, changed weights, exact undo, cutoff, version and business isolation verified.');
     const rules=(shop,name)=>post({...shop,name,action:'rules'});
     const operations=(shop,name)=>post({...shop,name,action:'operations'});
     assert.deepEqual((await operations(a,'Kitchen')).operations,source(a));

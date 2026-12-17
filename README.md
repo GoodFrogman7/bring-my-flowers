@@ -2,7 +2,7 @@
 
 **Test safely:** `npm run sandbox:pilot` runs all regression tests and a separate synthetic 10-day rehearsal with 950 fictional subscriber records. Append `-- --model` to also test an installed local model. [What the simulation measures and misses](docs/DAYLIST.md#synthetic-rehearsal). This is distinct from `npm run sandbox`, which reads a production database to make a copy.
 
-**Start here: [Business Studio](docs/BUSINESS-STUDIO.md)** connects a register, dated schedule and feedback, suggests weekly routines and opens a review copy in [Daily Desk](docs/DAYLIST.md). Try the fictional flower, lunch or laundry business. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for local SQLite storage and optional on-device AI. Developers with dependencies installed: `npm run daylist`.
+**Start here: [Discovery & local learning](docs/LOCAL-DISCOVERY.md)** explores business tables, fits an on-device classifier from reviewed labels, and flags new matches for a person. Try the repair workshop. [Business Studio](docs/BUSINESS-STUDIO.md) also handles recurring service schedules and [Daily Desk](docs/DAYLIST.md) handles dispatch. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for local SQLite storage and optional Ollama. Developers with dependencies installed: `npm run daylist`.
 
 Use **New workday → Import spreadsheet** to match a one-day Excel, CSV or TSV route. The launcher (Node 24 or 22.13+) also offers **Save to this PC**, separate workspaces and owner-approved review instructions. The local database is unencrypted; protect the OS account. See [the setup and limitations](docs/DAYLIST.md).
 

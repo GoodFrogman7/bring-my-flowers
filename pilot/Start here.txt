@@ -1,4 +1,4 @@
-DAYLIST  |  Business Studio and Daily Desk
+DAYLIST  |  Discovery, local learning and Daily Desk
 
 1. Unzip to a folder on your computer, outside cloud sync.
 2. Double-click Open Daylist.cmd on Windows. Keep the terminal open. Press
@@ -6,7 +6,32 @@ DAYLIST  |  Business Studio and Daily Desk
    Use Node 24 (or 22.13+) for saved workspaces. No AI model required.
    Daylist.html by itself has import and review tools, but no workspaces.
 
-Two-minute trial · no customer files or sign-in
+See a model learn · no customer files, Ollama or sign-in required
+- Choose Try the learning demo. Inspect the ticket history and the
+  unmatched ID. Click Set up training > Train on this device.
+- Under Test an unseen case use Device: Handset and Issue: screen cracked
+  corner. Click Predict locally. The first suggestion should be Display.
+- Click Review predictions. Change Needs a label to All source rows.
+  On row 2 enter Glass specialist and Save & retrain. Check your test
+  case again. Now do the same on row 4. The result should move from
+  Display to no suggestion, then Glass specialist. Restore both original
+  labels to undo the experiment. Demo changes reset on exit.
+- Under Automations watch a supported pattern to put matching unlabeled
+  records into review. Watches do not edit files, payments or orders.
+
+Discover my data · for tables without a delivery template
+- Give the business a name. Import one or more tables or paste with
+  headings. Verify selected columns; exclude identifiers you don't need.
+  Check previews and confirm. Use a new name for a separate workspace.
+- Review the business map and sources. Pick a category you want to learn.
+  Use only inputs you know before the decision. Confirm labels yourself.
+- Add records appends rows with identical column headers, in order.
+  Do not re-import older records. Leave unknown categories blank.
+- All files and learned weights stay local. Saved workspaces include
+  selected records and labels, unencrypted on this Windows account.
+  The model learns statistical associations, not policy or authority.
+
+Recurring-service trial · no customer files or sign-in
 - Open Business Studio > Try a flower shop. This is fictional data.
 - Ask "What repeats weekly?" and "क्या गलत है?" Expand the source rows.
 - In Patterns find Asha Bloom (#M01). Review the three dates. Change

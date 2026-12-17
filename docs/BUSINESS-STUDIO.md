@@ -1,5 +1,7 @@
 # Business Studio · local recurring-service setup
 
+Use [Discover my data](LOCAL-DISCOVERY.md) for a business without a subscription or route template. The two paths have separate source snapshots. Use distinct workspace names.
+
 Open **Open Daylist.cmd** from the extracted release folder on Windows with Node 24 (or 22.13+). Keep the terminal open; Ctrl+C stops it. No sign-in or hosted model. **Daylist.html** is the no-install browser version; Studio records and corrections then last only for this tab.
 
 ## Two-minute example
@@ -37,7 +39,7 @@ local files → browser projection → reviewed tables → local SQLite workspac
                    approved slot + weekly rule → review copy → Daily Desk
 ```
 
-- No background sync or automatic retraining. A rule records an approved preference for that one customer and weekday. Three consecutive prior weekly dates, recent enough to suggest the next occurrence, are required. Gaps, duplicate visits and detected pauses prevent inference. Status changes, a changed identity or a missing customer invalidate the older approval on refresh. A pattern is not proof of completed visits.
+- No background sync. Each new pattern decision refits workspace-local models for review choices and times. A learned hint never grants approval: the actual rule records an approved preference for that one customer and weekday. Three consecutive prior weekly dates, recent enough to suggest the next occurrence, are required. Gaps, duplicate visits and detected pauses prevent inference. Status changes, a changed identity or a missing customer invalidate the older approval on refresh. A pattern is not proof of completed visits.
 - Importing replaces the mapped source snapshot after confirmation. Include history again. Saved workdays and the decision log remain separate. Changes are business-version checked. On conflict, reopen the workspace; do not reuse stale suggestions. The launcher stores one selected-field snapshot per business, not raw sheets or a global training corpus. Approval is self-attested, not authenticated identity.
 - The local workspace API adds studio (read), connect (confirm/replace), and teach (confirmed approval, reset or dismissal). Writes run in a transaction. The server recomputes eligibility for the supplied date. Duplicate IDs, ambiguous joins, dates with feedback, held or closed visits and unknown customers need manual attention. Existing visits without a recognized status are review items. Source notes are untrusted text.
 - In a newly opened review copy, individual balance questions can reference the Studio register if no separate owner-console snapshot is connected. A saved/exported day does not include the Studio register; open the Studio to review it. The legacy owner snapshot is a separate feature, not live synchronization.

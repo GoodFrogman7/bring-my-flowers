@@ -37,6 +37,7 @@
     "sandbox": "ts-node scripts/business-sandbox.ts",
     "sandbox:pilot": "node scripts/rehearse.mjs",
     "test:accuracy": "node -r ./scripts/rehearsal-network.cjs -r ts-node/register scripts/accuracy.ts",
+    "test:learning": "node -r ./scripts/rehearsal-network.cjs -r ts-node/register scripts/prove-learning.ts",
     "test:sandbox": "ts-node scripts/business-sandbox.ts --smoke",
     "install:console": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-business-console.ps1",
     "make:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-release.ps1",
