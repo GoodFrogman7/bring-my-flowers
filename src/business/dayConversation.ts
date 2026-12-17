@@ -1,5 +1,5 @@
 import {addDays,todayIST} from './dates';
-import {conversationGuard,dispatchSignals,Language,pastTense,replyLanguage,say,wantsBalance,wantsMoney,wantsPause,words} from './dayLanguage';
+import {conversationGuard,dispatchSignals,invalidTag,Language,pastTense,replyLanguage,say,wantsBalance,wantsMoney,wantsPause,words} from './dayLanguage';
 import type {Stop} from './dispatchCheck';
 import {operationQuery,needsOperationScope} from './dayOperations';
 import {asksForRules} from './dayRules';
@@ -11,10 +11,10 @@ export type Turn={lang:Language;question:string;reply?:string;draft?:string;topi
 const member=(text:string,value:string)=>!!value && (' '+text+' ').includes(' '+value+' ');
 const tagsOf=(text:string)=>[...new Set(Array.from(text.matchAll(/#([a-z0-9][a-z0-9_-]*)/gi),m=>m[1]))];
 const zoneTopic=(q:string)=>/\b(?:zones?|areas?|ilaak\w*|ilak\w*|sectors?)\b|इलाक|क्षेत्र|ज़ोन|जोन|एरिया/.test(q);
-const countTopic=(q:string)=>/\b(?:how many|kitn[eyi]|count|total stops|deliveries|delivery count)\b|कितन|गिनती|डिलीवरी|डिलिवरी/.test(q);
+const countTopic=(q:string)=>/\b(?:how many|number of stops|kitn[eyi]|count|total stops|deliveries|delivery count)\b|कितन|गिनती|डिलीवरी|डिलिवरी/.test(q);
 const dailyBrief=(q:string)=>/^(?:(?:aaj|kal)(?: ka| ki)? |(?:आज|कल)(?: का| की)? )?(?:(?:kya )?(?:scene|plan|schedule|kaam)(?: kya)?(?: hai)?|kya(?: kya)? karna hai|(?:क्या )?(?:प्लान|काम|शेड्यूल)(?: क्या)?(?: है)?|क्या(?: क्या)? करना है)$/.test(q);
 const recipientList=(q:string)=>/^(?:aaj |kal |आज |कल )?(?:(?:kisko|kise|kinhe|kis kis ko) (?:phool |flowers? )?bhej\w* (?:hai|hain)|(?:किसे|किसको|किन्हें|किस किस को) (?:फूल )?भेज(?:ना|ने|नी) (?:है|हैं))$/.test(q);
-const back=(q:string)=>/\b(?:his|her|their|same customer|uska|usko|uski|uske|usse|inka|inki|inke|unko|unka|unki|unke|unse|iska|iski|iske|isse|inhe|unhe|inko)\b|उनक[ाेी]|इनक[ाेी]|इसक[ाेी]|उसक[ाेी]|उनसे|उससे|उसको|उनको|इन्हें|उन्हें/.test(q);
+const back=(q:string)=>/\b(?:his|her|their|them|same customer|uska|usko|uski|uske|usse|inka|inki|inke|unko|unka|unki|unke|unse|iska|iski|iske|isse|inhe|unhe|inko)\b|उनक[ाेी]|इनक[ाेी]|इसक[ाेी]|उसक[ाेी]|उनसे|उससे|उसको|उनको|इन्हें|उन्हें/.test(q);
 const follow=(q:string)=>/^(?:aur |and |what about |how about |phir |और |फिर )/.test(q);
 const openPrompt=/^(?:ok |okay |accha |achha |acha |अच्छा |ठीक है )?(?:aur |and |what about |और )?/;
 const prefix=/^(?:(?:hey|hi|hello|daylist|bhai|yaar|ji|zara|jara|please|pls|plz|batao|bata do|dikhao|mujhe|मुझे|ज़रा|जरा|बताओ|दिखाओ|भाई|कृपया) )+/;
@@ -26,6 +26,24 @@ const directions=new Map([
 ]);
 function zoneKey(text:string){
   return words(text).split(' ').map(w=>directions.get(w)??w).join(' ');
+}
+
+// Do not drop an unsupported place from a count: "West and <unknown>"
+// must not become just "West". Subtract only the single matched zone.
+function unresolvedPlace(q:string,match?:string) {
+  const rest=match?(' '+zoneKey(q)+' ').replace(' '+zoneKey(match)+' ',' ').trim():zoneKey(q);
+  if (/\b(?:and|aur|or|plus|ya)\b|(?:^| )(?:और|या)(?: |$)/.test(rest)) return true;
+  if (!match && /(?:^| )(?:in|at|from|me|mein|में)(?: |$)/.test(rest) &&
+      !/^(?:(?:show me |is |iss |इस )?(?:this )?(?:list|route|लिस्ट|रूट) |show me )/.test(rest) &&
+      !/\b(?:in (?:this|the) (?:list|route)|by (?:zone|area))\b/.test(rest)) return true;
+  return false;
+}
+
+// A count may have a place name without a preposition ("Rajpur stops",
+// "राम नगर की गिनती"). Don't convert an unmatched qualifier into a total.
+function knownCount(q:string,zone?:string) {
+  const rest=zone?(' '+zoneKey(q)+' ').replace(' '+zoneKey(zone)+' ',' ').trim():q;
+  return rest.split(' ').every(w=>/^(?:\d+|how|many|the|we|do|have|due|planned|are|number|of|total|stops?|deliveries|delivery|orders?|visits?|today|tomorrow|s|what|is|in|on|for|this|run|route|list|count|all|show|me|by|zones?|areas?|wise|kitn[aeyi]|aaj|kal|ka|ki|ke|kya|mein|mai|hain?|h|honge|hongi|sirf|iss|par|kul|chakkar|कितन[ाेी]|गिनती|कुल|आज|कल|के|का|की|क्या|कौन|हमारे|लिए|इस|में|पर|डिलीवरी|डिलिवरी|ऑर्डर|रूट|लिस्ट|स्टॉप|चक्कर|लगेंगे|है|हैं|होंगे|होंगी|प्लान|सभी)$/.test(w));
 }
 
 export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversation={},mode:Language|'auto'='auto',today=todayIST()):Turn{
@@ -48,7 +66,7 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
     return answer('Happy to help. What should we check next?','ज़रूर। अब क्या देखें?','Bilkul. Ab kya dekhein?');
   const blocked=conversationGuard(raw,lang);
   if(blocked) return {question:raw,lang,reply:blocked};
-  if(raw.includes('#') && raw.replace(/#[a-z0-9][a-z0-9_-]*(?![\p{L}\p{M}\p{N}_-])/giu,'').includes('#')) return who();
+  if(invalidTag(raw)) return who();
   if(/\b(?:profit\w*|sales|revenue|income|margin|bikri|munafa|kamai)\b|कमाई|मुनाफ़?ा|बिक्री/.test(q))
     return answer('This list can’t establish sales or profit. Check the accounts.',
       'इस लिस्ट से बिक्री या मुनाफ़ा नहीं पता चलता। हिसाब की किताब देखें।',
@@ -63,7 +81,7 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
   const multi=named.length>1 || (named.length===1 && (!named[0].id || stops.filter(s=>s.id===named[0].id).length!==1));
   const id=explicit||named[0]?.id;
   const prior=context.id||stops.find(s=>s.row===context.row)?.id;
-  const question=/\b(kya|kis\w*|kaun|kitn\w*|kab|who|what|which|when|how|why|where)\b|कौन|कितन|किस|क्या|कब/.test(q);
+  const question=/\b(kya|kis\w*|kin|kaun|kitn\w*|kab|who|what|which|when|how|why|where)\b|कौन|कितन|किस|क्या|कब/.test(q);
   const signal=dispatchSignals(q);
   const command=signal.hold || /\b(?:bhej\w*|badal\w*|shift|change|reschedule|resume|move|cancel|send|replace|chalu)\b|भेज|बदल|चालू|शुरू/.test(q);
   if(!question && command && (signal.reverse || back(q) && !id)) return answer(
@@ -81,6 +99,10 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
   const selected=id || (pronoun||moreMoney?prior:undefined);
   if(pronoun && !selected) return who();
   const plannedNext=/\b(?:next delivery|agli delivery|agla order)\b|अगली डिलीवरी|अगली डिलिवरी/.test(q);
+  // A short follow-up refers to the last verified customer. Explicit totals
+  // ("कुल बकाया", "pending balances") always start a fresh aggregate lookup.
+  if(prior && !id && /^(?:kitna (?:paisa )?(?:baki|baaki|pending) hai|कितना (?:बाकी|बकाया) है|बकाया|balance)$/.test(clean))
+    return {...route('balance for #'+prior,'balances'),id:prior};
   if(clean==='डिलीवरी प्लान') return route('delivery plan','visits');
   const snapshot=operationQuery(raw,today);
   if(snapshot) return {...route(raw,snapshot.view),id:snapshot.id};
@@ -110,7 +132,7 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
     const customerText=alias?(' '+clean+' ').replace(' '+alias+' ',' ').trim():clean;
     // Check all remaining words. Never discard an unmatched customer or location
     // and answer with an aggregate instead.
-    if(!customerText.split(' ').every(w=>/^(?:total|sab|sabke|hamare|saare|sare|kitn[aeiy]|hai|hain|ka|ke|ki|kiske|kiska|kiski|kin|kis|uska|iska|unka|unke|uski|iski|unki|uske|iske|ko|kaun|kab|kya|se|kaise|bacha|bache|due|pending|paisa|paise|rupaye|baaki|baki|bakaya|payment|payments|balances?|outstanding|subscriptions?|memberships?|agla|agli|next|delivery|order|renewals?|renew|karna|karni|customers?|active|how|much|is|their|his|her|for|the|मेरे|सभी|सबका|किसके|किसका|किसकी|किस|का|को|की|के|उनका|उसका|इसका|उनकी|उसकी|इसकी|कब|कितना|कितने|कितनी|है|हैं|कुल|क्या|पैसे|रुपये|बाकी|बकाया|बैलेंस|पेमेंट|सब्सक्रिप्शन|अगली|डिलीवरी|डिलिवरी|रिन्यूअल|रिन्यू|नवीकरण|करना|करनी|से|बचा|बचे)$/.test(w))) return scoped();
+    if(!customerText.split(' ').every(w=>/^(?:total|sab|sabke|hamare|saare|sare|kitn[aeiy]|hai|hain|ka|ke|ki|kiske|kiska|kiski|kin|kis|uska|iska|unka|unke|uski|iski|unki|uske|iske|ko|kaun|kab|kya|se|kaise|bacha|bache|due|pending|paisa|paise|rupaye|baaki|baki|bakaya|payment|payments|balances?|outstanding|subscriptions?|memberships?|agla|agli|next|delivery|order|renewals?|renew|karna|karni|customers?|active|how|much|is|their|his|her|when|does|owe|owes|for|the|मेरे|सभी|सबका|किसके|किसका|किसकी|किस|का|को|की|के|उनका|उसका|इसका|उनकी|उसकी|इसकी|कब|कितना|कितने|कितनी|है|हैं|कुल|क्या|पैसे|रुपये|बाकी|बकाया|बैलेंस|पेमेंट|सब्सक्रिप्शन|अगली|डिलीवरी|डिलिवरी|रिन्यूअल|रिन्यू|नवीकरण|करना|करनी|से|बचा|बचे)$/.test(w))) return scoped();
     if(plannedNext && !addressable) return who();
     if(addressable && topic==='renewals') return scoped();
     const subject=topic==='visits'?'next delivery':topic==='balances'?'balance':'subscription';
@@ -123,11 +145,19 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
   if(zones.length>1) return scoped();
   const zone=zones[0] || ((!selected && follow(q) && (wantsMoney(q)||countTopic(q)||dateOnly))?context.zone:undefined);
   if(selected && zone) return scoped();
-  if(!selected && !zone && !zoneTopic(q) && !/^(?:is|iss) (?:list|route) (?:mein|me)/.test(clean) &&
+  if(!selected && (countTopic(clean)||zone) && unresolvedPlace(clean,zones[0])) return scoped();
+  const driver=/\bdriver\b|ड्राइवर/.test(clean);
+  const thisRoute=/^(?:is|iss) (?:list|route) (?:mein|me)\b|^इस (?:लिस्ट|रूट) (?:में|पर) | (?:for|on|in) this (?:run|route|list)$/.test(clean);
+  if(!selected && !zone && !driver && !thisRoute && !zoneTopic(q) &&
     (/\b(?:mein|se|ke liye|ko|from|in|for)\b|(?: से | में | को )/.test(' '+clean+' ')) &&
     (countTopic(q)||wantsMoney(q))) return scoped();
   if(dateOnly && (!context.topic || !['route','count','money','visits'].includes(context.topic))) return scoped();
   const summary=dailyBrief(clean),list=recipientList(clean);
+  const workload=/\b(?:workload|haal|overview|summary)\b|एक नज़र|सारांश/.test(clean);
+  const review=/\b(?:pending|review|unresolved|baaki|baki|bach[ai])\b|बाकी|बचा|समीक्षा|निपटान/.test(clean);
+  const detail=/^(?:slot|time|timing|kab|when|kitne baje|naam|zone|area|कब|कितने बजे|समय|टाइम|इलाका|एरिया)(?: kya hai| क्या है| bhejna hai| भेजना है)?$/.test(clean);
+  if(!detail && !selected && countTopic(clean) && !zoneTopic(q) && !wantsPause(q) && !wantsMoney(q) && !review &&
+    !summary && !list && !knownCount(clean,zones[0])) return scoped();
   if(date && date!==day){
     if(!zone && !selected && (dateOnly ? ['visits','count','route'].includes(context.topic??'') :
       summary||list||countTopic(q)&& !wantsMoney(q) && !wantsPause(q)))
@@ -135,7 +165,6 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
     return answer('This route is for '+day+'. Please open the matching workday.',
       'यह रूट '+day+' का है। सही तारीख वाला दिन खोलिए।','Ye route '+day+' ka hai. Sahi date wala workday kholiye.');
   }
-  const detail=/^(?:slot|time|timing|kab|kitne baje|naam|zone|area|कब|कितने बजे|समय|टाइम|इलाका|एरिया)(?: kya hai| क्या है| bhejna hai| भेजना है)?$/.test(clean);
   const stop=selected || (detail && !zone?prior:undefined);
   if(stop) {
     const timing=/\b(?:slot|time|timing|kab|baje|when)\b|समय|बजे|टाइम|कब/.test(q);
@@ -148,16 +177,23 @@ export function prepareTurn(stops:Stop[],raw:string,day:string,context:Conversat
   if(detail && !prior && !zone && !zoneTopic(q)) return who();
   if(summary) return route('day brief','count');
   if(list) return route('show route','route');
+  if(!zone && !wantsMoney(q)){
+    if(/\bhandover\b/.test(clean) || driver && /\b(?:brief|tell|handoff|ko|instructions?)\b|बता|समझा/.test(clean))
+      return route('driver brief');
+    if(workload)return route('day brief','count');
+    if(/(?:\b(?:start|shuru|shuruaat)\b|शुरू|शुरुआत)/.test(clean))return route('what first');
+    if(/(?:\bneighbou?rhoods?\b|इलाकेवार)/.test(clean))return route('by zone','zone');
+    if(review)return route('open checks');
+  }
   if(zone && !wantsMoney(q) && !countTopic(q) && (wantsPause(q)||/pending|review/.test(q))) return scoped();
   if(wantsPause(q) && (question||/^(?:show |list )?(?:holds|skips|pauses|hold list)$/.test(clean))) return route('which skips');
   if(/^(?:pehle|pahle|sabse pehle|पहले|सबसे पहले)|\b(?:priority|urgent|pehle|pahle)\b|पहले|ज़रूरी/.test(clean)) return route('what first');
-  if(!zone && /(?:bacha|bachi|pending|review|baaki|baki|बाकी|बचा|समीक्षा)/.test(clean) && !wantsMoney(clean)) return route('open checks');
   if(!zone && /(?:ek hi naam|same naam|नाम एक|एक ही नाम|डुप्लीकेट)/.test(clean)) return route('identity');
-  if(/(?:driver ko|handover|ड्राइवर को|ड्राइवर के)/.test(clean)) return route('driver brief');
   let topic:Topic|undefined;
   if(wantsMoney(q)) {
-    const remainder=zone?(' '+zoneKey(clean)+' ').replace(' '+zoneKey(zone)+' ',' ').trim():clean;
-    if(!remainder.split(' ').every(w=>/^(?:show|me|the|all|how|much|what|is|we|need|do|to|by|from|in|for|on|total|collect\w*|cash|money|payments?|dues?|today|tomorrow|this|route|list|kitn[aeiy]|aaj|kal|paisa|paise|pese|rupaye|rupay|lena|lene|hai|hain|karna|karne|karni|karen|ki|ka|ke|kis|kisse|kinse|kaun|se|mein|me|is|iss|par|vasooli|vasuli|hoga|honge|कितन[ाेी]|रुपये|पैसे|वसूली|वसूल|कलेक्शन|कैश|पेमेंट|चाहिए|लेना|लेने|करना|करने|करनी|है|हैं|होंगे|किस|किससे|किनसे|कुल|से|का|की|के|आज|कल|इस|रूट|में|पर|लिस्ट)$/.test(w)))
+    const scope=clean.replace(/ (?:for|on|in) this (?:run|route|list)$/,'').replace(/(आज|कल) के लिए /,'$1 ');
+    const remainder=zone?(' '+zoneKey(scope)+' ').replace(' '+zoneKey(zone)+' ',' ').trim():scope;
+    if(!remainder.split(' ').every(w=>/^(?:show|me|the|all|how|much|what|is|we|need|do|to|by|from|in|for|on|should|driver|ko|kya|ड्राइवर|को|total|collect\w*|cash|money|payments?|dues?|today|tomorrow|this|route|list|kitn[aeiy]|aaj|kal|paisa|paise|pese|rupaye|rupay|lena|lene|hai|hain|karna|karne|karni|karen|ki|ka|ke|kis|kisse|kinse|kaun|se|mein|me|is|iss|par|vasooli|vasuli|hoga|honge|कितन[ाेी]|रुपये|पैसे|वसूली|वसूल|कलेक्शन|कैश|पेमेंट|चाहिए|लेना|लेने|करना|करने|करनी|है|हैं|होंगे|किस|किससे|किनसे|कुल|से|का|की|के|आज|कल|इस|रूट|में|पर|लिस्ट)$/.test(w)))
       return scoped();
     topic='money';
   } else if(dateOnly || (zone && follow(q) && !countTopic(q))) {

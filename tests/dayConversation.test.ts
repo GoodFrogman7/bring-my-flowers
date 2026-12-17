@@ -26,6 +26,14 @@ function conversation(){
 }
 
 describe('Daylist conversation, offline',()=>{
+  it('understands a collection request for this run without losing unknown qualifiers',()=>{
+    for(const q of ['कल के लिए कुल कितने रुपये लेने हैं?', 'Show me the collection for this run', 'इस लिस्ट में कितने पैसे लेने हैं?', 'इस रूट पर कुल कितने रुपये लेने हैं?']){
+      expect(conversation()(q).text,q).toContain('₹260');
+    }
+    for (const q of ['Show me the collection for Tulsa on this run','इस लिस्ट में पुणे से कितने पैसे लेने हैं?', 'कल के लिए पुणे में कितने रुपये लेने हैं?']){
+      expect(conversation()(q).text,q).not.toContain('₹');
+    }
+  });
   it('follows an exact ID through changes of topic and script without treating the ledger as the route',()=>{
     const ask=conversation();
     const slot=ask('#007 ka slot kya hai?').text;

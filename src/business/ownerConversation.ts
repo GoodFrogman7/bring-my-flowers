@@ -1,5 +1,5 @@
 import {addDays} from './dates';
-import {conversationGuard,replyLanguage,say,words,wantsBalance} from './dayLanguage';
+import {conversationGuard,invalidTag,replyLanguage,say,words,wantsBalance} from './dayLanguage';
 import {readQaTool} from './qaTools';
 import type {QaToolContext} from './qaTools';
 import type {OwnerAnswer} from './localAgent';
@@ -18,10 +18,10 @@ export function ownerConversation(context:QaToolContext,raw:string,history:reado
   const clarify=()=>reply(speak('एक ग्राहक का सही #ID बताइए।','Ek customer ka exact #ID bataiye.'));
   const money=(value:number)=>'₹'+value.toLocaleString('en-IN',{maximumFractionDigits:2});
   const earlier=history[history.length-1]??'';
-  if(tags.length>1 || raw.includes('#') && tags.length!==1) return clarify();
+  if(invalidTag(raw) || tags.length>1 || raw.includes('#') && tags.length!==1) return clarify();
   if(wantsBalance(q)){
     const pronoun=/^(?:uska|iska|unka|उनका|इसका|उसका) /.test(q);
-    const prior=pronoun && !tags.length ? earlier.match(/#[a-z0-9][a-z0-9_-]*/gi) : null;
+    const prior=pronoun && !tags.length && !invalidTag(earlier) ? earlier.match(/#[a-z0-9][a-z0-9_-]*/gi) : null;
     const id=tags[0]??(prior?.length===1?prior[0].slice(1):undefined);
     if(pronoun&&!id)return clarify();
     if(!q.split(' ').every(w=>/^(?:ka|kitna|baaki|baki|bakaya|balance|total|hai|hain|kya|uska|iska|unka|batao|paisa|pending|payment|का|कितना|बाकी|बकाया|बैलेंस|कुल|है|हैं|क्या|उनका|इसका|उसका|बताओ|पैसा|पेमेंट)$/.test(w)))
@@ -31,7 +31,9 @@ export function ownerConversation(context:QaToolContext,raw:string,history:reado
       const result=readQaTool(context,'find_customer',{name:'#'+id,field:'balance'});
       if(result.name!=='find_customer'||result.data.length!==1||result.data[0].id!==id)return clarify();
       const c=result.data[0];
-      return reply('#'+id+' '+c.name+' · '+money(c.amountOwed)+speak(' बकाया है। यह रसीद नहीं है।',' baaki hain. Ye receipt nahi hai.'),'Customer register · #'+id);
+      const older=c.inactivePending ? speak(' होल्ड या बंद खातों में अलग से दर्ज बकाया: ',' Hold ya band accounts mein alag se pending: ')+money(c.inactivePending) : '';
+      return reply('#'+id+' '+c.name+' · '+money(c.amountOwed)+speak(' बकाया है (सक्रिय सदस्यता)। यह रसीद नहीं है।',
+        ' baaki hain (active subscription). Ye receipt nahi hai.')+older,'Customer register · #'+id);
     }
     if(pronoun || /^(?:ka|का) /.test(q)) return clarify();
     const result=readQaTool(context,'get_pending_collections',{limit:5});

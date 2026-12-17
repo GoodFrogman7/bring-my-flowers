@@ -137,7 +137,7 @@ export function operationAnswer(book:Operations,query:OperationQuery,day:string,
     const sum=rows.reduce((n,row)=>n+row.paise,0);
     text=rows.length ? money(sum)+t(' pending across '+rows.length+' active '+(rows.length===1?'account':'accounts')+'. '+
       'These are cycle balances, not cash collected or amounts to collect on this route.',
-      ' बकाया है ('+rows.length+' खाते)। यह सदस्यता का बकाया है, इस रूट की वसूली नहीं।',
+      ' बकाया है ('+rows.length+(rows.length===1?' खाता':' खाते')+')। यह सदस्यता का बकाया है, इस रूट की वसूली नहीं।',
       ' baaki hain ('+rows.length+(rows.length===1?' account':' accounts')+'). Ye subscription balance hai, is route ka collection nahi.')+summary(rows) :
       t('No positive pending balance listed for active subscriptions. This does not confirm payment.',
       'सक्रिय सदस्यता पर बकाया नहीं दिख रहा। इससे भुगतान साबित नहीं होता।',

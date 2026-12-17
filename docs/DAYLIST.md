@@ -78,6 +78,8 @@ From the project checkout with Node 22/24 and the locked dependencies installed:
 
 ## Synthetic rehearsal
 
+For variable scenarios, calendar sweeps and the model-vs-app language probe see [Reproduce the accuracy checks](DAYLIST-BENCHMARK.md).
+
 From the checkout, with Node 24 and the locked dependencies installed:
 
 - `npm run sandbox:pilot` runs the build, type checks, entire Vitest suite, HTTP review and final-download test, packaged restart and workspace checks, then ten simulated workdays.

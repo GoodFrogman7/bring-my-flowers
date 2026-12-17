@@ -46,7 +46,7 @@ li{margin:4px 0}li b{float:right}ul{padding-left:18px}details{border-top:1px sol
 @media(max-width:730px){.cards{grid-template-columns:1fr 1fr}.pair{grid-template-columns:1fr}section,article,.cards{padding:14px}}
 </style></head><body><header><div><b>Daylist</b><span>Simulation only · Seed ${r.seed}</span></div></header>
 <main><div class="bar"><h1>Ten days of dispatch</h1><span class="status ${failures?'red':!r.suites?'amber':''}">${failures?'Review failures':r.suites?'Checks passed':'Quick run'}</span></div>
-<p>Fictional calendar · 25 January – 3 February 2027 · India time · ${r.subscribers} subscriber records (${r.active} active, ${r.held} held, ${r.closed} closed).</p>
+<p>Fictional calendar · ${esc(r.daily[0].date)} – ${esc(r.daily.at(-1).date)} · India time · ${r.subscribers} subscriber records (${r.active} active, ${r.held} held, ${r.closed} closed).</p>
 <div class="cards">
 <div>Plan ID matches<strong>${stats.paired} / ${stats.referenceRows}</strong><small>${stats.draftRows} generated stops</small></div>
 <div>Ten-day checks<strong>${passed} / ${r.checks.length}</strong><small>Includes fault injection</small></div>

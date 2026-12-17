@@ -68,3 +68,20 @@ describe('local agent: source-bound, no writes',()=>{
     expect(JSON.stringify(run)).toEqual(snapshot);
   });
 });
+
+describe('filtered collection identity',()=>{
+  it('quarantines an ID repeated outside the selected area without losing valid rows',()=>{
+    const fixture=dispatchCheck('ID|Name|Zone|Collect\n07|Lime|East|250\n07|Pear|West|120\n7|Ash|West|17.25','');
+    const east=askDay(fixture,new Map(),'East collections',day);
+    const west=askDay(fixture,new Map(),'West collections',day);
+    expect(east.text).toContain('No reliable subtotal');
+    expect(west.text).toContain('₹17.25');
+    expect(west.text).toContain('1 excluded');
+    expect(west.sources.map(s=>s.row).sort()).toEqual([3,4]);
+  });
+  it.each(['#007अ','＃007','#007\u200b8','#007 #०७'])('does not accept a partial ID: %s',tag=>{
+    const fixture=dispatchCheck('ID|Name\n007|Fern',tag+' paid');
+    expect(fixture.cases.find(c=>c.line===1)?.kind).toBe('Identity');
+    expect(ask(tag).tool).toBe('refuse');
+  });
+});

@@ -27,11 +27,13 @@ function scripted(raw: unknown) {
 describe('owner local agent', () => {
   it('keeps Hindi and Hinglish references exact and refuses unverified receipts without model help', async () => {
     const model = scripted(lookup('get_deliveries'));
+    db.exec("INSERT INTO subscriptions(id,customer_id,status) VALUES (8,'101','HOLD'); INSERT INTO cycles(id,subscription_id,payment_status,collect) VALUES(8,8,'PENDING',55);");
     db.pragma('query_only = ON');
     const ask = (q:string, history:string[]=[])=>answerLocalQuestion(model, {db,today}, q, history);
     const first = '#101 ka kitna baaki hai?';
     for (const reply of [await ask(first), await ask('और उनका बकाया कितना है?', [first])]) {
       expect(reply.answer).toContain('₹1,450');
+      expect(reply.answer).toContain('₹55');
       expect(reply.sources).toEqual(['Customer register · #101']);
     }
     expect((await ask('और उनका बकाया कितना है?', ['#101 #102'])).answer).toContain('#ID');

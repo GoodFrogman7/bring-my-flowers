@@ -44,6 +44,23 @@ describe('qaTools', () => {
     expect(result[0]).toMatchObject({ id: '401', amountOwed: 3200, nextDelivery: '2026-07-16' });
   });
 
+  it('agrees with the active ledger and flags excluded historical amounts without clearing them',()=>{
+    try {
+      db.exec(`
+        INSERT INTO subscriptions(id,customer_id,status) VALUES (3,'401','CLOSED'),(4,'401','HOLD');
+        INSERT INTO cycles(id,subscription_id,payment_status,collect) VALUES
+          (3,3,'PENDING',780),(4,4,'PENDING',25),(5,1,'COMPLETED',300);
+      `);
+      db.pragma('query_only=ON');
+      const lookup=(name:string,args={})=>JSON.parse(executeQaTool({db,today:TODAY},name,args));
+      const account=lookup('find_customer',{name:'#401',field:'balance'})[0];
+      const ledger=lookup('get_pending_collections');
+      expect(account.amountOwed).toBe(ledger.topDebtors[0].owed);
+      expect(account.inactivePending).toBe(805);
+      expect(ledger.totalPending).toBe(3700);
+    }finally{db.close();}
+  });
+
   it('unknown tools and tool errors return structured messages instead of throwing', () => {
     expect(JSON.parse(executeQaTool({ db, today: TODAY }, 'drop_tables', {}))).toHaveProperty('error');
     expect(JSON.parse(executeQaTool({ db, today: TODAY }, 'find_customer', {}))).toHaveProperty('error');

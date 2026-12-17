@@ -1,6 +1,6 @@
 /** No credentials, DB, model or outbound transport. This module also runs offline. */
 import { parseFollowUpList, requiresDispatchReview } from './deliveryFollowUps';
-import {dispatchSignals} from './dayLanguage';
+import {dispatchSignals,invalidTag} from './dayLanguage';
 
 export type Stop = { row: number; id: string; name: string; zone: string; slot: string; collect: string };
 export type CaseKind = 'Identity' | 'Hold / skip' | 'Payment' | 'Change' | 'Unclear';
@@ -93,7 +93,7 @@ export function dispatchCheck(roster: string, messages: string) {
     const entry = listByLine.get(line-1);
     const source = (entry ? entry.section + ': ' : '') + value.trim();
     const tags = new Set(Array.from(value.matchAll(/#([a-z0-9][a-z0-9_-]*)/gi), m => m[1]));
-    const unknown = [...tags].some(id => !ids.has(id));
+    const unknown = invalidTag(value) || [...tags].some(id => !ids.has(id));
     const body = ' ' + key(value.replace(/#[a-z0-9_-]+/gi, ' ')) + ' ';
     const candidates = named.filter(({stop,alias}) => tags.has(stop.id) ||
       (alias && body.includes(' ' + alias + ' '))).map(r => r.stop);

@@ -3,7 +3,7 @@
  * All prices are integer paise until they go into a fixture or display. */
 import assert from 'node:assert/strict';
 import {writeFileSync,realpathSync} from 'node:fs';
-import {basename,join} from 'node:path';
+import {basename,join,dirname} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import * as XLSX from 'xlsx';
 import {openDb,BusinessDb} from '../src/business/db';
@@ -20,9 +20,19 @@ import {dispatchCheck,reviewCounts} from '../src/business/dispatchCheck';
 import {askDay} from '../src/business/dayAgent';
 
 const dir=realpathSync(process.cwd());
-if(process.env.DAYLIST_REHEARSAL!==dir || !/^daylist-rehearsal-[a-zA-Z0-9]{6}$/.test(basename(dir)))
+const root=/^calendar-\d+$/.test(basename(dir))?dirname(dir):dir;
+if(process.env.DAYLIST_REHEARSAL!==root || !/^daylist-rehearsal-[a-zA-Z0-9]{6}$/.test(basename(root)))
   throw Error('Use npm run sandbox:pilot to create an isolated rehearsal.');
 const seed=Number(process.argv[2]);
+// All start on Monday. Only a multi-calendar sweep changes the original fixture.
+const profiles=[
+  {name:'standard',start:'2027-01-25',weekly:[53,62,52,59,52,57,51],twice:5,live:530,total:950,pending:4},
+  {name:'small-leap',start:'2028-02-28',weekly:[17,21,17,19,20,18,21],twice:2,live:205,total:255,pending:2},
+  {name:'busy-year-end',start:'2027-12-27',weekly:[139,154,129,152,141,128,126],twice:13,live:1220,total:1500,pending:3},
+  {name:'split-week',start:'2028-03-27',weekly:[37,25,21,31,25,24,29],twice:24,live:415,total:620,pending:3}
+];
+const profile=profiles[Number(process.argv[3]??0)];
+const firstDay=Date.parse(profile.start+'T00:00:00Z');
 const days=10;
 const failures:string[]=[];
 const calendar:PilotDay[]=[];
@@ -31,8 +41,8 @@ function check(day:number,name:string,pass:boolean){
   checks.push({day,name,passed:pass});
   if(!pass) failures.push('Day '+day+': '+name);
 }
-const date=(offset:number)=>new Date(Date.UTC(2027,0,25+offset)).toISOString().slice(0,10);
-const serial=(offset:number)=>Date.UTC(2027,0,25+offset)/86400000+25569;
+const date=(offset:number)=>new Date(firstDay+86400000*offset).toISOString().slice(0,10);
+const serial=(offset:number)=>firstDay/86400000+offset+25569;
 function write(name:string,tab:string,grid:unknown[][]){
   const file=join(dir,name+'.xlsx');
   const book=XLSX.utils.book_new();
@@ -59,7 +69,7 @@ function fixtures(){
     const zone=['North','West','East','South'][rnd(4)];
     const slot=['7 am','9 am','12 pm','4 pm'][rnd(4)];
     const address='Fixture Block '+n;
-    const cents=rnd(4)===0 ? [145000,25000,62550][rnd(3)] : 0;
+    const cents=rnd(profile.pending)===0 ? [145000,25000,62550][rnd(3)] : 0;
     const start=phase-elapsed*7;
     const visits=Array.from({length:twice?8:4},(_,i)=>start+(twice?7*Math.floor(i/2)+3*(i%2):i*7));
     const row:unknown[]=Array(63).fill('');
@@ -75,15 +85,15 @@ function fixtures(){
     accounts.push({id,name,zone,slot,address,cents,status,visits,held:[]});
     grid.push(row);
   };
-  [53,62,52,59,52,57,51].forEach((count,phase)=>{
+  profile.weekly.forEach((count,phase)=>{
     for(let i=0;i<count;i++) add(phase,'Active 1',false,i%12===0?3:rnd(3));
-    for(let i=0;i<5;i++) add(phase,'Active 1',true,rnd(3));
+    for(let i=0;i<profile.twice;i++) add(phase,'Active 1',true,rnd(3));
     for(let i=0;i<3;i++) add(phase,'Active 1',false,4);
   });
-  while(accounts.length<530) add(rnd(7),'Hold');
+  while(accounts.length<profile.live) add(rnd(7),'Hold');
   // A few cancelled accounts retain future scheduled dates in the source.
   // The visible status, not removal of those old cells, must suppress them.
-  while(accounts.length<950) add(rnd(7),'Closed',false,accounts.length<540?0:8);
+  while(accounts.length<profile.total) add(rnd(7),'Closed',false,accounts.length<profile.live+10?0:8);
   return {accounts,file:write('fictional-master','MASTER',grid)};
 }
 
@@ -240,7 +250,7 @@ function run(){
   const daily=[];
   try{
     const imported=importMaster(db,file,{asOf:date(0)});
-    assert.equal(imported.subscriptions,950);
+    assert.equal(imported.subscriptions,profile.total);
     enableAssistedReview(db);
     const status=db.prepare('SELECT customer_id,status FROM subscriptions').all() as {customer_id:string;status:string}[];
     const wrong=status.filter(s=>s.status!==(accounts.find(a=>a.id===s.customer_id)?.status.split(' ')[0].toUpperCase()));
@@ -284,7 +294,7 @@ function run(){
       console.log(day+' · '+row.actual+'/'+row.expected+' stops · '+row.issues+' failed checks');
     }
     const score=scorePilot(calendar);
-    const report={synthetic:true,seed,simulatedDays:days,subscribers:accounts.length,wrongStatuses:wrong.length,
+    const report={synthetic:true,seed,profile:profile.name,simulatedDays:days,subscribers:accounts.length,wrongStatuses:wrong.length,
       active:accounts.filter(a=>a.status==='Active 1').length,held:accounts.filter(a=>a.status==='Hold').length,
       closed:accounts.filter(a=>a.status==='Closed').length,generated:new Date().toISOString(),
       score,checks,daily,failures,operatorTimeSaved:null,verifiedReceipts:null,realPilotDays:0};

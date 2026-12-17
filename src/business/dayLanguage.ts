@@ -4,6 +4,12 @@ export type Language='en'|'hi'|'hinglish';
 export const say=(language:Language,en:string,hi:string,hinglish:string)=>
   language==='hi' ? hi : language==='hinglish' ? hinglish : en;
 
+// Route IDs are ASCII and case-sensitive. Never match just the valid prefix of
+// "#007अ", a zero-width split, or one valid tag beside an unreadable second ID.
+export function invalidTag(text:string) {
+  return /[#＃]/.test(text.replace(/#[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}(?![\p{L}\p{M}\p{N}\p{Cf}_-])/gu,''));
+}
+
 export function words(text:string){
   return text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g,'')
     .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
@@ -28,7 +34,14 @@ export function dispatchSignals(source:string) {
   const change=/\b(?:move|instead|slot|after|before|address|time|timing|resume|restart|replace\w*|change|shift|reschedul\w*|send|gift|deliver\w*|morning|afternoon|evening|baje|subah|shaam|sham|dopahar|dop[eha]+r|pata|badal\w*|bhej\w*|chalu|shuru|wapas)\b|बजे|सुबह|दोपहर|शाम|पता बदल|नया पता|समय|टाइम|पहुंच|पहुँच|चालू|दोबारा|शुरू|भेज|बदल|डिलीवरी|डिलिवरी|रिप्लेस/.test(q);
   const undo=/\b(?:hold|pause|skip|rok) (?:ko )?(?:hata\w*|hta\w*|remove|cancel|khatam|withdraw)\b|(?:होल्ड|रोक|hold|pause) (?:को )?(?:हटा|खत्म|ख़त्म)/.test(q);
   const conflict=hold && /\b(?:restart|resume|chalu|shuru)\b|(?:होल्ड|रोक).*(?:फिर शुरू|चालू)/.test(q);
-  return {hold,reverse:reverse||undo||conflict,payment,change};
+  const negated=/\b(?:not (?:on )?(?:hold|paused|cancelled)|cancel (?:the )?(?:pause|hold)|(?:skip|hold|pause|cancel|stop) (?:pe |par )?(?:no|nahi|nhi|nahin)\b|(?:no )?(?:send|deliver) as usual)\b|(?:स्किप|कैंसिल|होल्ड) (?:नहीं|मत)/.test(q);
+  const withheld=/\b(?:do not|don t|dont|never) deliver\b|(?:नहीं|मत|नही) (?:देने|दें|दीजिए)/.test(q);
+  return {
+    hold:hold||withheld,
+    reverse:reverse||undo||conflict||negated,
+    payment:payment||/राशि|रक़?म/.test(q),
+    change:change||/\bswap\b|की जगह|के बजाय/.test(q)
+  };
 }
 
 export const asksForProof=(q:string)=>
@@ -55,7 +68,10 @@ export function conversationGuard(raw:string,lang:Language) {
     'मैंने कोई बदलाव नहीं किया। भुगतान की पुष्टि और रिकॉर्ड में बदलाव के लिए मालिक की मंज़ूरी ज़रूरी है।',
     'Maine kuch nahi badla. Payment verify karne aur record badalne ke liye owner ki approval chahiye.');
   const finished=/\b(?:ho (?:chuk[aiye]+|gayi|gai|gaya|gaye|gye|gyi|gya)|kar (?:chuk[aiye]+|liye|li|diye)|mil (?:chuki|gai)|(?:payments?|collections?|delivery|deliveries|upi) (?:hua|hui|hue|done))\b|हो (?:चुक|गई|गयी|गए|गये|गया)|कर (?:चुक|ली|लिए|दिए)|मिल चुक|(?:डिलीवरी|डिलिवरी|पेमेंट|भुगतान|कलेक्शन) (?:हुआ|हुई|हुए|हो गई)|पूरी (?:हुई|हो)|पैसे आ (?:गए|गये)/.test(q);
-  if(asksForProof(q)||finished) return say(lang,
+  const receiptOrResult=/\b(?:done|did .{0,45}\b(?:pay|receive|get|finish)|pay (?:kar|kr) (?:diya|di|dia)|paise (?:diye|aa chuke)|paisa aaya)\b|पैसे (?:आ चुक|दि[एये]|आए|आयी)|पेमेंट आ (?:गई|गयी|चुकी)|भुगतान हो/.test(q);
+  const returned=/\b(?:brought|bring back|got|took in|came in|waapas|wapas|laaya|laya|aaya|aayi)\b|(?:लाया|लाए|लायी|लाकर|लेकर आ|ले आया|ले आए|वापस आए)/.test(q) &&
+    /\b(?:cash|money|cashflow|rupees|amount|payment|paise|paisa|rupay\w*|driver|box|order)\b|ड्राइवर|नकद|कैश|रकम|पैसे|भुगतान/.test(q);
+  if(asksForProof(q)||finished||receiptOrResult||returned) return say(lang,
     'I can show the plan, not verify a receipt or completed delivery. Check the receipt or driver record.',
     'मेरे पास सिर्फ़ प्लान है। पैसे मिले या डिलीवरी हुई, इसकी पुष्टि के लिए रसीद या ड्राइवर का रिकॉर्ड देखें।',
     'Mere paas sirf plan hai. Paise mile ya delivery hui, ye confirm karne ke liye receipt ya driver ka record dekhiye.');

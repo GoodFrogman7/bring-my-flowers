@@ -113,11 +113,15 @@ function findCustomers({ db, today }: QaToolContext, input: QaArguments) {
       FROM subscriptions WHERE customer_id = ?
       ORDER BY (status <> 'CLOSED') DESC, id DESC LIMIT 1
     `).get(customer.id) as Subscription | undefined;
+    // Use the same active scope as pendingCollections. Never hide a pending
+    // historical entry or fold it into this route's collection amount.
     const owed = db.prepare(`
-      SELECT COALESCE(SUM(cy.collect), 0) AS owed FROM cycles cy
+      SELECT COALESCE(SUM(CASE WHEN s.status='ACTIVE' THEN cy.collect END),0) AS owed,
+             COALESCE(SUM(CASE WHEN s.status<>'ACTIVE' THEN cy.collect END),0) AS inactive
+      FROM cycles cy
       JOIN subscriptions s ON cy.subscription_id = s.id
       WHERE s.customer_id = ? AND cy.payment_status = 'PENDING' AND cy.collect > 0
-    `).get(customer.id) as { owed: number };
+    `).get(customer.id) as { owed: number; inactive:number };
     const nextDelivery = db.prepare(`
       SELECT COALESCE(NULLIF(d.changed_date, ''), d.planned_date) AS date FROM deliveries d
       JOIN cycles cy ON d.cycle_id = cy.id JOIN subscriptions s ON cy.subscription_id = s.id
@@ -128,7 +132,7 @@ function findCustomers({ db, today }: QaToolContext, input: QaArguments) {
       .pluck().all(customer.id) as string[];
     return {
       id: customer.id, name: customer.name, address: customer.address, zone: customer.zone,
-      subscription: subscription ?? null, amountOwed: owed.owed, nextDelivery: nextDelivery?.date ?? null,
+      subscription: subscription ?? null, amountOwed: owed.owed, inactivePending:owed.inactive, nextDelivery: nextDelivery?.date ?? null,
       recentRemarks: (customer as { remarks?: string }).remarks?.slice(-300) ?? '', restrictions
     };
   });

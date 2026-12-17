@@ -1,6 +1,6 @@
 import type { CaseKind, Check, Decision, dispatchCheck, Stop } from './dispatchCheck';
 import {addDays, todayIST} from './dates';
-import {dispatchSignals,Language,say} from './dayLanguage';
+import {dispatchSignals,invalidTag,Language,say} from './dayLanguage';
 import type {Detail} from './dayConversation';
 
 /** The planner never sees the roster. Its vocabulary is deliberately read-only. */
@@ -16,6 +16,10 @@ export const intentPrompt = [
   'brief: summary or workload. next: priority/problem to review. changes: items still to review.',
   'money: planned collections only. holds: pauses or skips. identity: ambiguous or duplicate rows.',
   'zones: area breakdown. handoff: human edits or briefing. route: list the planned stops.',
+  'Decide by intent, not a single word. A request for first priorities is next, not a map.',
+  'Examples: who wants to miss a round? → holds. Courier instructions → handoff.',
+  'कुल काम → brief. कहाँ से शुरुआत हो → next. दोहरी एंट्री → identity. bache hue kaam → changes.',
+  'Refuse past cash, actual delivery results and unrecognized filters with unknown. Never use a whole-route figure instead.',
   'Dispatch Hindi/Hinglish examples: pehle kisko dekhun → next; इलाकों के हिसाब से → zones;',
   'किसे नहीं भेजना → holds; vasooli kitni karni hai → money; कौन सी एंट्री दो बार है → identity.',
   'When a name, territory, date or receipt cannot be represented, select unknown. Do not assume a broader scope.',
@@ -116,10 +120,11 @@ export function listedPaise(value: string): number | null {
   return Number.isSafeInteger(paise) ? paise : null;
 }
 
-function collections(stops:Stop[]) {
+function collections(stops:Stop[],fullRoute:Stop[]) {
   const seen = new Set<string>();
   const duplicate = new Set<string>();
-  for (const s of stops) {
+  // An ID repeated outside the filter still makes the amount ambiguous.
+  for (const s of fullRoute) {
     if (seen.has(s.id)) duplicate.add(s.id);
     seen.add(s.id);
   }
@@ -143,6 +148,7 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
   const q=normalized(question);
   const refuse = (text:string):Answer=>({text,tool:'refuse',sources:[]});
   if (!q || question.length>500) return refuse('Ask a short question about this route.');
+  if (invalidTag(question)) return refuse(t('Use an exact #ID.','सही #ID बताइए।','Exact #ID bataiye.'));
   if (/\b(today|aaj)\b|आज/.test(q) && date!==todayIST() ||
       /\b(tomorrow|kal)\b|कल/.test(q) && date!==addDays(todayIST(),1)) {
     return refuse('This list is for '+date+' (India time). Open the intended day first.');
@@ -214,6 +220,10 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
   const prefix = zone ? zone+' · ' : '';
   const rule = choose(q);
   const tool = rule==='unknown' ? (zone?'route':parsePlan(modelPlan)) : rule;
+  if(rule==='unknown' && tool==='money')return refuse(t(
+    'Please specify planned collections or a subscription balance. I can’t verify receipts.',
+    'रूट पर लेने की रकम या सदस्यता का बकाया? रसीद की पुष्टि अलग से करें।',
+    'Route ka collection ya subscription balance? Receipt alag se verify kijiye.'));
   if (!zone && (/\b(in|from|for|at|by)\s+(?!zone\b|area\b|cash\b|upi\b|review\b|edit\b|dispatch\b|tomorrow\b|today\b|this route\b)\S/.test(q) ||
       (tool==='money' && /\b\w+ s (?:collection|payment|cash)\b/.test(q)))) {
     return refuse('I could not match that filter. Use an exact zone, the full alias or a #ID. No filtered total calculated.');
@@ -234,7 +244,7 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
         pending.length+(pending.length===1?' open check':' open checks')+' · '+edits.length+' flagged for edit.\n'+
         (pending.length?'Check the source for each update before packing.':'Check any edits against your source sheet.'), pending);
     case 'money': {
-      const {positive,flagged,amount,rupees}=collections(subset);
+      const {positive,flagged,amount,rupees}=collections(subset,stops);
       const alerts=checks.filter(({c})=>c.kind==='Payment'||dispatchSignals(c.source).payment||/\bhdtnp\b/i.test(c.source));
       return {tool,text:(prefix||t('Full route · ','पूरा रूट · ','Poora route · '))+t(
         amount+'. '+flagged.length+' excluded (blank, uncertain or duplicate). Before edits; not money received.\n'+

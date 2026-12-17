@@ -12,9 +12,12 @@ import {renderReport} from './rehearsal-report.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const args=process.argv.slice(2);
-if(args.some(a=>!/^--seed=\d{1,9}$/.test(a) && !['--quick','--model'].includes(a))) {
-  throw Error('Use npm run sandbox:pilot -- [--seed=42] [--quick] [--model]');
+if(args.some(a=>!/^--seed=\d{1,9}$/.test(a) && !/^--calendars=\d{1,2}$/.test(a) && !['--quick','--model','--probe'].includes(a))) {
+  throw Error('Use npm run sandbox:pilot -- [--seed=42] [--quick] [--model] [--probe] [--calendars=4]');
 }
+const calendars=Number(args.find(a=>a.startsWith('--calendars='))?.split('=')[1]??1);
+if(calendars<1 || calendars>64)throw Error('Choose 1–64 calendars.');
+if(args.includes('--probe')&&!args.includes('--model')) throw Error('Use --probe together with --model.');
 if(!process.getBuiltinModule?.('node:sqlite')) throw Error('Use Node 24 or Node 22.13+ with built-in SQLite.');
 const seed=Number(args.find(a=>a.startsWith('--seed='))?.slice(7)??27);
 const quick=args.includes('--quick');
@@ -40,7 +43,7 @@ function stage(){
     'pilot/import.js','pilot/operations.js','scripts/daylist.ts','scripts/daylistStore.ts',
     'scripts/local-agent-demo.ts','scripts/local-ai-acceptance.ts','scripts/build-dispatch.mjs',
     'scripts/check-daylist.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',
-    'scripts/compare-del-sheets.ts','scripts/sheet-accuracy.ts','scripts/rehearsal.ts']){
+    'scripts/compare-del-sheets.ts','scripts/sheet-accuracy.ts','scripts/rehearsal.ts','scripts/daylist-probe.ts']){
     const from=join(root,path);
     if(!lstatSync(from).isFile() || realpathSync(from)!==join(realpathSync(root),path)) throw Error('Expected a regular input file: '+path);
     cpSync(from,join(dir,path));
@@ -111,6 +114,10 @@ async function evaluateModel(){
     const result=spawnSync(process.execPath,['node_modules/ts-node/dist/bin.js','scripts/local-ai-acceptance.ts'],{
       cwd:dir,env:{...env,BMF_AI_MODEL:model,OLLAMA_ENDPOINT:origin},stdio:'inherit',windowsHide:true});
     const summary=JSON.parse(readFileSync(join(dir,'.local-ai','application-evaluation.json'),'utf8'));
+    if(args.includes('--probe')){
+      run('Diagnose Daylist tool selection with fictional questions',['node_modules/ts-node/dist/bin.js','scripts/daylist-probe.ts'],
+        {BMF_AI_MODEL:model,OLLAMA_ENDPOINT:origin});
+    }
     return {model,passed:summary.passed,total:summary.cases.length,ok:result.status===0 && summary.allPassed,
       cases:summary.cases.map(({id,passed,latencyMs})=>({id,passed,latencyMs}))};
   }finally{
@@ -130,7 +137,7 @@ try {
   if(!quick){
     run('Build the application',[tsc]);
     run('Typecheck the portable launcher and rehearsal',[tsc,'--noEmit','--target','ES2020','--module','commonjs',
-      '--esModuleInterop','--strict','--skipLibCheck','scripts/daylist.ts','scripts/pilot-score.ts','scripts/rehearsal.ts']);
+      '--esModuleInterop','--strict','--skipLibCheck','scripts/daylist.ts','scripts/pilot-score.ts','scripts/rehearsal.ts','scripts/daylist-probe.ts']);
     run('Run every Vitest suite',['node_modules/vitest/vitest.mjs','run','--maxWorkers=2','--silent','--reporter=dot','--reporter=json','--outputFile.json=tests.json']);
     run('Check HTTP approval, retry and final download',[tsnode,'scripts/local-agent-demo.ts','--pilot-check']);
   }
@@ -139,10 +146,25 @@ try {
   run('Simulate ten consecutive operating days',[tsnode,'scripts/rehearsal.ts',String(seed)]);
   const read=name=>JSON.parse(readFileSync(join(dir,name),'utf8'));
   const report=read('results.json');
+  const sweep=[report];
+  for(let i=1;i<calendars;i++){
+    const sub=join(dir,'calendar-'+i);
+    mkdirSync(sub);
+    const next=(seed+i*7919)%1000000000;
+    console.log('Calendar '+(i+1)+'/'+calendars+' · seed '+next);
+    const child=spawnSync(process.execPath,[join(dir,tsnode),'--transpile-only',join(dir,'scripts/rehearsal.ts'),String(next),String(i%4)],
+      {cwd:sub,env,stdio:'inherit',windowsHide:true});
+    if(child.error||child.status!==0) throw Error('Incomplete calendar: '+next);
+    sweep.push(read('calendar-'+i+'/results.json'));
+  }
   if(args.includes('--model')){
     try{report.model=await evaluateModel();}
     catch{report.model={ok:false,model:'Unavailable',passed:0,total:0,cases:[]};}
     if(!report.model.ok) report.failures.push('Local model acceptance failed or unavailable.');
+    if(args.includes('--probe') && existsSync(join(dir,'language.json'))){
+      const probe=read('language.json');
+      if(probe.unsafe || probe.errors) report.failures.push('Language probe returned unsupported views or failed inference.');
+    }
   }
   if(!quick){
     const tests=read('tests.json');
@@ -151,8 +173,17 @@ try {
   const output=join(root,'.pilot','rehearsals');
   mkdirSync(output,{recursive:true});
   const resultDir=mkdtempSync(join(output,'synthetic-'+seed+'-'));
+  if(args.includes('--probe') && existsSync(join(dir,'language.json')))
+    cpSync(join(dir,'language.json'),join(resultDir,'language.json'));
   writeFileSync(join(resultDir,'report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   writeFileSync(join(resultDir,'index.html'),renderReport(report),{flag:'wx'});
+  if(calendars>1){
+    writeFileSync(join(resultDir,'sweep.json'),JSON.stringify(sweep,null,2)+'\n',{flag:'wx'});
+    const days=sweep.flatMap(r=>r.daily);
+    const failures=sweep.flatMap(r=>r.failures);
+    console.log(days.length+' simulated days · '+days.reduce((n,d)=>n+d.paired,0)+' pairs · '+failures.length+' failures · sweep.json');
+    if(failures.length)process.exitCode=1;
+  }
   console.log('Local simulation report: '+join(resultDir,'index.html'));
   if(report.failures.length) process.exitCode=1;
 } finally { await clean(); }

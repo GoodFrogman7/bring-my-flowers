@@ -80,7 +80,8 @@ export function runLocalTool(context: QaToolContext, name: string, input: Record
       const row = matches[0];
       const header = `#${label(row.id)} ${label(row.name)}`;
       const sub = row.subscription;
-      const balance = `Pending balance ${money(row.amountOwed)}.`;
+      const balance = `Pending balance ${money(row.amountOwed)}. Active subscriptions only.` +
+        (row.inactivePending ? ` Separately, ${money(row.inactivePending)} is marked pending on held or closed subscriptions. Review only.` : '');
       const next = row.nextDelivery ? `Next scheduled delivery ${row.nextDelivery}.` : 'No upcoming active delivery is recorded.';
       let info: string[];
       switch (String(input.field ?? '').trim()) {
