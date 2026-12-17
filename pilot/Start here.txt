@@ -1,4 +1,4 @@
-DAYLIST  |  Your local dispatch assistant
+DAYLIST  |  Business Studio and Daily Desk
 
 1. Unzip to a folder on your computer, outside cloud sync.
 2. Double-click Open Daylist.cmd on Windows. Keep the terminal open. Press
@@ -6,7 +6,34 @@ DAYLIST  |  Your local dispatch assistant
    Use Node 24 (or 22.13+) for saved workspaces. No AI model required.
    Daylist.html by itself has import and review tools, but no workspaces.
 
-One-minute trial
+Two-minute trial · no customer files or sign-in
+- Open Business Studio > Try a flower shop. This is fictional data.
+- Ask "What repeats weekly?" and "क्या गलत है?" Expand the source rows.
+- In Patterns find Asha Bloom (#M01). Review the three dates. Change
+  the time to 10:30 am, then click Approve weekly draft.
+- Open Daily plan. It should show two listed stops plus Asha. Her old
+  collection amount is NOT copied. Check the records before deciding.
+- Paste "#M01 kal mat bhejna" in Staff messages, confirm this is a review
+  copy, and open Daily Desk. Review the pause. No order or payment changes.
+- Back in Studio, reset the decision to remove it from new drafts.
+  The day already opened is a separate copy. Demo changes are temporary.
+
+Your business · Connect your files
+- Use one business at a time. Select XLSX, CSV or TSV files, or paste
+  tables including headers. Remove cover sheets. Give every table a
+  distinct source label. Verify every column choice before confirming.
+- Register: stable text ID, Name, Status (Active / Hold / Closed), and
+  optionally Area, Slot and Balance. Schedule: ID, Date, optional Slot,
+  Collect and Note. Feedback: ID, Date and Received or Feedback.
+- Dates are YYYY-MM-DD or DD/MM/YYYY. Each scheduled row represents
+  one ID on one date. A wide monthly grid needs a values-only export
+  with one row per visit. Use the same IDs everywhere, including zeros.
+- Saved records are unencrypted in your Windows account. Refresh files
+  replaces the source tables, not saved days. Include your history again.
+  Suggestions are based on schedules, never proof of delivery or payment.
+
+Daily Desk trial
+- Click Daily Desk at the top to work with one day without the Studio.
 - Try examples: choose flowers, meals or milk. All names are fictional.
 - Click Plan my day. Open a source line and check the original message.
 - Ask “Show collections” or “kiski delivery rokni hai?”

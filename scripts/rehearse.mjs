@@ -40,7 +40,7 @@ function stage(){
   mkdirSync(scratch);
   for(const path of ['package.json','tsconfig.json','vitest.config.ts','config/shop-handbook.md',
     'pilot/index.html','pilot/Start here.txt','pilot/open.cmd','pilot/app.js','pilot/excel.js',
-    'pilot/import.js','pilot/operations.js','scripts/daylist.ts','scripts/daylistStore.ts',
+    'pilot/import.js','pilot/operations.js','pilot/studio.js','scripts/daylist.ts','scripts/daylistStore.ts',
     'scripts/local-agent-demo.ts','scripts/local-ai-acceptance.ts','scripts/build-dispatch.mjs',
     'scripts/check-daylist.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',
     'scripts/compare-del-sheets.ts','scripts/sheet-accuracy.ts','scripts/rehearsal.ts','scripts/daylist-probe.ts']){

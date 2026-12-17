@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {supportsWorkspaces,workspaceStore} from './daylistStore';
 import {AddressInfo} from 'node:net';
+import {mappingSchema,mappingPrompt,numbered,readLabels,roles} from '../src/business/studioImport';
 import {LocalOllama} from '../src/llm/localOllama';
 import {intentPrompt, intentSchema, parsePlan, triagePrompt, triageSchema, validatedHint} from '../src/business/dayAgent';
 
@@ -61,7 +62,8 @@ async function startModel() {
 }
 
 async function main() {
-  const testDir=process.argv.includes('--tools-only') && process.env.DAYLIST_TEST_DIR;
+  const testDir=(process.argv.includes('--tools-only')||process.argv.includes('--test-local-model'))&&process.env.DAYLIST_TEST_DIR;
+  if(process.argv.includes('--test-local-model')&&!testDir)throw Error('A separate test directory is required.');
   const workspace=workspaceStore(testDir || join(homedir(),'.daylist'));
   const html=readFileSync(join(__dirname,'Daylist.html'),'utf8')
     .replace('data-storage="off"',supportsWorkspaces ? 'data-storage="on"' : 'data-storage="off"')
@@ -81,7 +83,7 @@ async function main() {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
     }
     if(req.method==='GET' && req.url==='/status') return end(200,{model:model?.model??null});
-    if(req.method!=='POST' || !['/plan','/triage','/workspace'].includes(req.url??'')) return end(404);
+    if(req.method!=='POST' || !['/plan','/triage','/workspace','/suggest'].includes(req.url??'')) return end(404);
     if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') return end(403);
     if(req.url==='/workspace') {
       if(!supportsWorkspaces) return end(503);
@@ -105,7 +107,19 @@ async function main() {
         raw+=chunk;
         if(raw.length>4000) return end(413);
       }
-      const {question}=JSON.parse(raw);
+      const payload=JSON.parse(raw);
+      if(req.url==='/suggest'){
+        const {headers,role}=payload;
+        if(!roles.includes(role)||!Array.isArray(headers)||!headers.length||headers.length>100||
+           headers.some(h=>typeof h!=='string'||h.length>100))return end(400);
+        if(busy || local!==model)return end(503);
+        busy=true;
+        try{
+          const result=await local.plan(mappingPrompt,JSON.stringify({role,headers:numbered(headers)}),mappingSchema(role,headers.length));
+          return end(200,{mapping:readLabels(result,role,headers)});
+        }finally{busy=false;}
+      }
+      const {question}=payload;
       const triage=req.url==='/triage';
       if(typeof question!=='string'||!question.trim()||question.length>(triage?1100:500)) return end(400);
       if(busy || local!==model) return end(503);

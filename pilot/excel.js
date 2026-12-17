@@ -11,12 +11,18 @@ const invalid = () => Error('Use a standard, unencrypted .xlsx file, or export a
 const tooBig = () => Error('Export a smaller workbook with just one service day.');
 const yes = text => /^(?:true|1)$/i.test(text);
 
-function numeric(raw,format) {
+function numeric(raw,format,calendar) {
   // Preserve simple padded IDs and Excel clock times. Never round a price
   // based on display precision, convert a date serial to money or infer a %.
   if(!raw) return '';
   const n=Number(raw);
   if (!Number.isFinite(n) || Math.abs(n)>=1e15) return null;
+  if(calendar && ([14,15,16,17].includes(format)||
+      typeof format==='string' && /[dy]/i.test(format) && /^[dmy .,/\\-]+$/i.test(format))){
+    if(!Number.isInteger(n)||n<0||n>110000||calendar===1900&&n<=60)return null;
+    const start=calendar===1904?Date.UTC(1904,0,1):Date.UTC(1899,11,30);
+    return new Date(start+n*86400000).toISOString().slice(0,10);
+  }
   if (typeof format==='number') {
     if ([18,19,20,21,45,47].includes(format)) format='hh:mm';
     else if (![0,1,2,3,4,37,38,39,40,49].includes(format)) return null;
@@ -32,7 +38,7 @@ function numeric(raw,format) {
   return String(n);
 }
 
-function readRows(doc,strings,formats) {
+function readRows(doc,strings,formats,calendar) {
   if(elements(doc,'row').some(row=>yes(attr(row,'hidden'))) ||
      elements(doc,'col').some(col=>yes(attr(col,'hidden')))) {
     throw Error('This sheet has hidden rows or columns. Export only the intended stops as values.');
@@ -54,13 +60,13 @@ function readRows(doc,strings,formats) {
     else if (type==='s' && /^\d+$/.test(raw)) row[x]=strings[Number(raw)] ?? null;
     else if (type==='inlineStr') row[x]=richText(cell);
     else if (type==='str') row[x]=raw;
-    else if (type==='n') row[x]=numeric(raw,formats[style] ?? (style? -1 : 0));
+    else if (type==='n') row[x]=numeric(raw,formats[style] ?? (style? -1 : 0),calendar);
     else row[x]=null;
   }
   return rows;
 }
 
-export function readExcel(bytes) {
+export function readExcel(bytes,dates=false) {
   let total=0, entries=0;
   const seen=new Set();
   const files=unzipSync(bytes,{filter(entry) {
@@ -85,7 +91,9 @@ export function readExcel(bytes) {
   const links=new Map(elements(xml('_rels/workbook.xml.rels'),'Relationship')
     .filter(n=>!attr(n,'TargetMode') && attr(n,'Type').endsWith('/worksheet'))
     .map(n=>[attr(n,'Id'),attr(n,'Target').replace(/^\/xl\//,'')]));
-  const sheets=elements(xml('workbook.xml'),'sheet').filter(n=>!attr(n,'state') || attr(n,'state')==='visible');
+  const book=xml('workbook.xml');
+  const calendar=dates?(yes(elements(book,'workbookPr')[0]?.getAttribute('date1904'))?1904:1900):0;
+  const sheets=elements(book,'sheet').filter(n=>!attr(n,'state') || attr(n,'state')==='visible');
   const strings=files['xl/sharedStrings.xml'] ? elements(xml('sharedStrings.xml'),'si').map(richText) : [];
   const styles=files['xl/styles.xml'] && xml('styles.xml');
   const custom=new Map(styles && elements(styles,'numFmt').map(n=>[attr(n,'numFmtId'),attr(n,'formatCode')]));
@@ -94,6 +102,6 @@ export function readExcel(bytes) {
   if (!sheets.length) throw invalid();
   return sheets.map(n=>({
     name:attr(n,'name'),
-    read:()=>readRows(xml(links.get(attr(n,'r:id'))),strings,formats)
+    read:()=>readRows(xml(links.get(attr(n,'r:id'))),strings,formats,calendar)
   }));
 }

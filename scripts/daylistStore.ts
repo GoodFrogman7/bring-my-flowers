@@ -5,6 +5,8 @@ import {readSnapshot, Snapshot, validDate} from '../src/business/daySnapshot';
 import {checkLayout,Layout} from '../src/business/dayImport';
 import {validateRules} from '../src/business/dayRules';
 import {Operations,validateOperations} from '../src/business/dayOperations';
+import {decide,refresh,Memory,Review} from '../src/business/studio';
+import type {Dataset} from '../src/business/studioImport';
 
 // Keep the portable launcher free of native modules and compatible with older
 // Node installs for which the browser tools and manual downloads still work.
@@ -19,7 +21,8 @@ interface Store {
 }
 const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string)=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
-type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'; id:string|null; date:string; version:number;
+type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'; id:string|null; date:string; version:number;
+  data:Dataset; review:Review;
   operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
   update:boolean; day:Snapshot; layout?:Layout};
@@ -34,6 +37,7 @@ function connect(folder:string) {
     'CREATE TABLE IF NOT EXISTS business (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT UNIQUE NOT NULL, version INTEGER NOT NULL, layout TEXT);'+
     'CREATE TABLE IF NOT EXISTS playbook (business_id TEXT PRIMARY KEY REFERENCES business(id), notes TEXT NOT NULL, approved TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS operations (business_id TEXT PRIMARY KEY REFERENCES business(id), exported_at TEXT NOT NULL, body TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS studio (business_id TEXT PRIMARY KEY REFERENCES business(id), body TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS workday (business_id TEXT REFERENCES business(id) NOT NULL, date TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(business_id,date));');
   return db;
 }
@@ -44,7 +48,7 @@ export function workspaceStore(folder:string) {
     try {
       db ??= connect(folder);
       if (req?.action==='list') {
-        const entries=db.prepare('SELECT id,name,version,layout FROM business ORDER BY name_key').all();
+        const entries=db.prepare('SELECT id,name,version,layout,EXISTS(SELECT 1 FROM studio WHERE business_id=business.id) AS studio FROM business ORDER BY name_key').all();
         const days=db.prepare('SELECT date FROM workday WHERE business_id=? ORDER BY date DESC');
         return {status:200,data:{shops:entries.map(b=>({...b,
           layout:b.layout && checkLayout(JSON.parse(String(b.layout))),
@@ -52,6 +56,42 @@ export function workspaceStore(folder:string) {
         }))}};
       }
       if (!req || (req.id!==null && typeof req.id!=='string')) return bad;
+      if(req.action==='studio'||req.action==='connect'||req.action==='teach'){
+        if(!Number.isSafeInteger(req.version)||typeof req.name!=='string'||!req.name.trim()||
+          req.name.trim()!==req.name||req.name.length>60||/[\u0000-\u001f]/.test(req.name))return bad;
+        const write=req.action!=='studio';
+        if(write && req.confirmed!==true)return bad;
+        db.exec(write?'BEGIN IMMEDIATE':'BEGIN');
+        let committed=false;
+        try{
+          const id=req.id??randomUUID();
+          if(req.id===null){
+            if(req.action!=='connect'||req.version!==0)return bad;
+            const key=req.name.normalize('NFKC').replace(/\s+/gu,' ').toLowerCase();
+            if(db.prepare('SELECT id FROM business WHERE name_key=?').get(key))
+              return {status:409,data:{error:'Name already in use. Open that business first.'}};
+            db.prepare('INSERT INTO business(id,name,name_key,version) VALUES(?,?,?,0)').run(id,req.name,key);
+          }
+          const row=db.prepare('SELECT version,layout,body FROM business LEFT JOIN studio ON business_id=id WHERE id=? AND name=?')
+            .get(id,req.name);
+          if(!row||row.version!==req.version)return conflict;
+          let memory:Memory|null=row.body?JSON.parse(String(row.body)):null;
+          if(write){
+            try{
+              if(req.action==='connect') memory=refresh(memory,req.data);
+              else if(req.action==='teach'&&memory&&validDate(req.date))
+                memory=decide(memory,req.date,req.review);
+              else return bad;
+            }catch{return bad;}
+            db.prepare('INSERT INTO studio VALUES(?,?) ON CONFLICT(business_id) DO UPDATE SET body=excluded.body').run(id,JSON.stringify(memory));
+            db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(id);
+          }
+          db.exec('COMMIT');
+          committed=true;
+          return {status:200,data:{id,version:req.version+Number(write),name:req.name,memory,
+            layout:row.layout&&checkLayout(JSON.parse(String(row.layout)))}};
+        }finally{if(!committed)db.exec('ROLLBACK');}
+      }
       if(req.action==='operations' && req.id && typeof req.name==='string') {
         const row=db.prepare('SELECT b.version,o.body FROM business b LEFT JOIN operations o ON o.business_id=b.id WHERE b.id=? AND b.name=?')
           .get(req.id,req.name);

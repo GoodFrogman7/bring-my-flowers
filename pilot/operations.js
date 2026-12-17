@@ -2,6 +2,7 @@ import {horizon,operationRows,operationQuery,operationAnswer,needsOperationScope
 import {addDays,todayIST} from '../src/business/dates';
 import {listedPaise} from '../src/business/dayAgent';
 import {say} from '../src/business/dayLanguage';
+import {ref} from '../src/business/studio';
 
 const $=id=>document.getElementById(id);
 const el=(tag,value)=>{
@@ -112,10 +113,12 @@ export function operationsPanel({workspace,storage,openSource,openDraft,showAnsw
     $('opsLink').open=!!space?.id && !book;
     display();
   }
-  function reset(current,day,example,stops){
+  let studio=null;
+  function reset(current,day,example,stops,source=null){
     const turn=++request;
     space=current;
     input=day;
+    studio=day.origin==='studio'?source:null;
     fictional=example;
     view='subscriptions';
     loading=null;
@@ -133,7 +136,7 @@ export function operationsPanel({workspace,storage,openSource,openDraft,showAnsw
         if(turn===request){loading=null;display();}
       });
     }
-    setBook(example?demo(day.shop,day.date,stops):null);
+    setBook(example&&day.origin!=='studio'?demo(day.shop,day.date,stops):null);
   }
   $('copyCode').onclick=async()=>{
     try{await navigator.clipboard.writeText($('opsCode').value);$('copyResult').textContent='Copied. Paste in Export for Daylist.';}
@@ -203,6 +206,18 @@ export function operationsPanel({workspace,storage,openSource,openDraft,showAnsw
     const turn=request;
     return Promise.resolve(loading).then(()=>{
       if(turn!==request) return null;
+      if(!book && studio && query.id && query.view==='balances'){
+        const who=studio.accounts.get(query.id);
+        if(who){
+          const label=say(lang,'Register balance (not a receipt): ','रजिस्टर का बकाया (रसीद नहीं): ','Register balance (receipt nahi): ');
+          const value=who.balance?money(listedPaise(who.balance)):say(lang,'Not listed','दर्ज नहीं','Listed nahi');
+          return {text:who.name+' #'+who.id+' · '+ref(who)+'\n'+label+value,source:null,registerId:who.id};
+        }
+      }
+      if(!book && input.origin==='studio') return {text:say(lang,
+        'Open Business Studio to inspect the register. This day alone cannot establish subscription history.',
+        'रजिस्टर देखने के लिए Business Studio खोलें। सिर्फ़ इस दिन से सदस्यता पता नहीं चलती।',
+        'Register ke liye Business Studio kholiye. Sirf is din se subscription history nahi pata chalti.'),source:null};
       if(!book) return {text:error||say(lang,'No owner snapshot connected. Open Operations for setup. A route alone cannot establish subscription records.',
         'मालिक का रिकॉर्ड जुड़ा नहीं है। Operations खोलिए। सिर्फ़ रूट से सदस्यता का बकाया पता नहीं चलता।',
         'Owner ka record connected nahi hai. Operations kholiye. Sirf route se subscription balance nahi pata chalta.'),source:{...query,id:undefined}};

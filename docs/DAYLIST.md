@@ -1,5 +1,7 @@
 # Daylist: start with one dispatch day
 
+**New: [Business Studio](BUSINESS-STUDIO.md)** connects a register, schedule and optional feedback before a workday. Use **Daily Desk** for the original one-day import and review workflow.
+
 **Who it is for:** an operator checking holds, payment instructions and exceptions against one day's list. Open **Daylist.html** for offline tools or **Open Daylist.cmd** on Windows for optional local language help. The [quick start](../pilot/Start%20here.txt) is included. No account or linked device. Currently uses Indian dates, rupees and an English interface with Hindi, Hinglish and English conversation.
 
 ## Try a conversation

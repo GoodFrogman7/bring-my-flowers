@@ -5,6 +5,7 @@ import { readSnapshot } from '../src/business/daySnapshot';
 import { asksForRules, describeRules } from '../src/business/dayRules';
 import { setupImport } from './import';
 import { operationsPanel } from './operations';
+import { startStudio } from './studio';
 import {prepareTurn,rememberTurn} from '../src/business/dayConversation';
 import {say} from '../src/business/dayLanguage';
 
@@ -40,16 +41,17 @@ const samples = [example,{
 }];
 const decisions = new Map();
 let view = 'ask', conversation={}, lastReply, model = null, generation = 0;
-let input, result, selected, sample;
+let input, result, selected, sample, studioSource;
 const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 const storage=canPlan && document.documentElement.dataset.storage==='on';
 let active=null, draftShop=null, draftLayout=null, dirty=false;
 const stats = () => reviewCounts(result, decisions, sample);
 const tag = kind => 'badge ' + (kind === 'Hold / skip' || kind === 'Payment' ? 'flag' : 'neutral');
 const ref = check => check.line === null ? 'Source list' : 'Staff update · line ' + check.line;
-function begin(data, isSample, restored = [], workspace=null, changed=!isSample) {
+function begin(data, isSample, restored = [], workspace=null, changed=!isSample,source=null) {
   const {saved,result:next,prior}=readSnapshot({format:'daylist-1',sample:isSample,input:data,decisions:restored});
   input = saved.input;
+  studioSource=input.origin==='studio'?source:null;
   result = next;
   sample = isSample;
   active = sample ? null : workspace;
@@ -76,7 +78,7 @@ function begin(data, isSample, restored = [], workspace=null, changed=!isSample)
   render();
   show('ask');
   connectRules();
-  operations.reset(active,input,sample,result.stops);
+  operations.reset(active,input,sample,result.stops,studioSource);
 }
 function markChanged(value=true){
   dirty=value;
@@ -350,7 +352,7 @@ $('persist').onclick=async()=>{
     active={...saved,layout:pending ?? active?.layout,update:true,book:active?.book};
     markChanged(false);
     connectRules();
-    operations.reset(active,input,sample,result.stops);
+    operations.reset(active,input,sample,result.stops,studioSource);
   }catch(error){alert(error.message);}
   finally{$('saving').close();}
 };
@@ -659,8 +661,8 @@ async function ask(question,initial=false,label=question,replay=false){
     if(turn!==generation) return;
     if(!info){ $('reply').textContent='Workspace refreshed. Ask again to check the latest copy.';return; }
     $('reply').textContent=info.text;
-    finish(undefined,info.source?.id);
-    $('method').textContent='Local tools · '+(sample?'fictional example':'owner snapshot')+' · No automatic changes';
+    finish(undefined,info.source?.id??info.registerId);
+    $('method').textContent='Local tools · '+(info.registerId?'Studio register':sample?'fictional example':'owner snapshot')+' · No automatic changes';
     if(info.source){
       const button=el('button',t('Open Operations →','रिकॉर्ड देखें →','Record dekhein →'));
       button.onclick=()=>operations.open(info.source);
@@ -749,7 +751,7 @@ $('messageForm').onsubmit=e=>{
   e.preventDefault();
   try{
     const data=previewUpdate();
-    begin(data,sample,records(),active,true);
+    begin(data,sample,records(),active,true,studioSource);
     $('newMessage').close();
     inspect(result.cases.length-1);
   }catch(error){$('what').textContent=error.message;}
@@ -767,6 +769,8 @@ const operations=operationsPanel({
   }
 });
 begin({...example},true);
+startStudio({workspace,storage,canPlan,desk:()=>active,canReplace:replaceDay,
+  open:(data,fake,space,source)=>begin(data,fake,[],space,!fake,source)});
 if(canPlan) {
   modelStatus();
   setTimeout(modelStatus,3000);

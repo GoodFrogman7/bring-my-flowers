@@ -25,6 +25,16 @@ function fixture(visible=true, shared=true) {
 describe('browser Excel reader',()=>{
   beforeAll(()=>vi.stubGlobal('DOMParser',DOMParser));
   afterAll(()=>vi.unstubAllGlobals());
+  it.each([false,true])('decodes a dated service cell only for the studio (1904 mode: %s)',date1904=>{
+    const book=XLSX.utils.book_new();
+    book.Workbook={WBProps:{date1904}};
+    const sheet=XLSX.utils.aoa_to_sheet([['ID','Date'],['007',date1904?43889:45351]]);
+    sheet.B2.z='yyyy-mm-dd';
+    XLSX.utils.book_append_sheet(book,sheet,'Bookings');
+    const bytes=new Uint8Array(XLSX.write(book,{type:'buffer',bookType:'xlsx'}));
+    expect(readExcel(bytes)[0].read()[1][1]).toBeNull();
+    expect(readExcel(bytes,true)[0].read()[1][1]).toBe('2024-02-29');
+  });
   it.each([true,false])('reads visible tabs, formatted codes and clocks (shared strings %s)',shared=>{
     const sheets=readExcel(fixture(true,shared));
     expect(sheets.map((s:{name:string})=>s.name)).toEqual(['Notes','Dairy']);

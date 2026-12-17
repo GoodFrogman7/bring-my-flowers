@@ -71,7 +71,7 @@ const first=makeDay('Kitchen','Bee'), second=makeDay('Dairy','Oak');
 const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
-let a,b;
+let a,b,studioId,studioVersion;
 const source=(shop)=>({
   format:'daylist-ops-1',workspace:shop.id,shop:'Kitchen',asOf:date,exportedAt:'2026-12-18T03:00:00.000Z',
   preview:false,warnings:[],visits:[],balances:[{id:'007',name:'Bee',paise:12345}],
@@ -107,6 +107,23 @@ try {
     const index=await post(list);
     assert.equal(index.shops.length,2);
     assert.doesNotMatch(JSON.stringify(index),/Bee|Oak|#007|confirmed|skip|bank reference/);
+    const connect={action:'connect',name:'Laundry',id:null,version:0,data:{tables:[
+      {title:'People',role:'register',facts:[{id:'007',name:'Dot',status:'Active',row:2,ignored:'do not keep'}]},
+      {title:'History',role:'visits',facts:['2026-11-27','2026-12-04','2026-12-11'].map((d,i)=>({row:i+2,id:'007',date:d,slot:'8 am'}))}
+    ]}};
+    await post(connect,400);
+    const loaded=await post({...connect,confirmed:true});
+    assert.doesNotMatch(JSON.stringify(loaded),/do not keep/);
+    studioId=loaded.id;
+    const review={action:'teach',date,name:'Laundry',id:studioId,version:loaded.version,
+      review:{key:'007:5',choice:'approve',slot:'10:30 am',reason:'Corrected on test PC'}};
+    await post(review,400);
+    await post({...review,id:b.id,confirmed:true},409);
+    const approved=await post({...review,confirmed:true});
+    assert.equal(approved.memory.history[0].slot,'10:30 am');
+    studioVersion=approved.version;
+    await post({...review,confirmed:true},409);
+    await post({...review,confirmed:true,version:studioVersion,review:{...review.review,key:'missing:5'}},400);
   });
   await launch(async post=>{
     const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
@@ -140,6 +157,15 @@ try {
     await post({action:'open',id:b.id,date:tomorrow},404);
     assert.deepEqual(await read(b),{...b,day:second,layout:null});
     assert.deepEqual((await post(list)).shops.find(shop=>shop.id===a.id).dates,[tomorrow,date]);
+    const load={action:'studio',id:studioId,version:studioVersion,name:'Laundry'};
+    const studio=await post(load);
+    assert.equal(studio.memory.history.length,1);
+    assert.equal(studio.memory.history[0].slot,'10:30 am');
+    assert.equal((await post({...load,...b,name:'Dairy'})).memory,null);
+    const revoked=await post({...load,action:'teach',date,confirmed:true,review:{key:'007:5',choice:'reset',slot:'',reason:'Recheck'}});
+    assert.equal(revoked.memory.history.at(-1).choice,'reset');
+    assert.equal(revoked.memory.history.length,2);
+    console.log('Studio: verified explicit approval, restart, isolated history, stale writes, field projection and reset.');
     console.log('Workspaces: verified two shops with ID 007, restart, decisions, dates, column preferences, rule approval, corrections, removal, stale writes and cross-origin rejection.');
   });
   console.log('Daylist: verified offline script hash, no external assets and loopback-only tools without a model.');

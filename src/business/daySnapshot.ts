@@ -1,7 +1,7 @@
 import {addDays} from './dates';
 import {dispatchCheck, Decision} from './dispatchCheck';
 
-export type DayInput = {shop:string; date:string; roster:string; updates:string};
+export type DayInput = {shop:string; date:string; roster:string; updates:string; origin?:'studio'};
 type RecordEntry = Decision & {index:number; source:string};
 export type Snapshot = {format:'daylist-1'; sample:boolean; input:DayInput; decisions:RecordEntry[]};
 
@@ -28,5 +28,7 @@ export function readSnapshot(raw: Snapshot) {
     prior.set(index,{outcome,reason});
     return {index,source,outcome,reason};
   });
-  return {saved:{format:raw.format,sample:raw.sample,input:{shop:shop.trim(),date,roster,updates},decisions}, result, prior};
+  const input:DayInput={shop:shop.trim(),date,roster,updates};
+  if(raw.input.origin==='studio')input.origin='studio';
+  return {saved:{format:raw.format,sample:raw.sample,input,decisions}, result, prior};
 }
