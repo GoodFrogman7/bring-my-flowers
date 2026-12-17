@@ -5,6 +5,8 @@ import { readSnapshot } from '../src/business/daySnapshot';
 import { asksForRules, describeRules } from '../src/business/dayRules';
 import { setupImport } from './import';
 import { operationsPanel } from './operations';
+import {prepareTurn,rememberTurn} from '../src/business/dayConversation';
+import {say} from '../src/business/dayLanguage';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, cls = '') => {
@@ -37,7 +39,7 @@ const samples = [example,{
   updates:'Reed — mat bhejna, travelling\n#D1 change to two litres\n#D4 please resume'
 }];
 const decisions = new Map();
-let view = 'ask', previousRow, model = null, generation = 0;
+let view = 'ask', conversation={}, lastReply, model = null, generation = 0;
 let input, result, selected, sample;
 const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 const storage=canPlan && document.documentElement.dataset.storage==='on';
@@ -54,7 +56,7 @@ function begin(data, isSample, restored = [], workspace=null, changed=!isSample)
   draftShop = draftLayout = null;
   decisions.clear();
   prior.forEach((value,i)=>decisions.set(i,value));
-  previousRow = undefined;
+  resetChat();
   $('shop').textContent = data.shop;
   $('find').value = '';
   $('question').value = '';
@@ -469,8 +471,8 @@ function refreshBrief(){
   if(!pending.length) $('priorities').textContent=c.checks?'All checks reviewed. Verify edits on the original list.':'No updates yet. Add a message to start checking this route.';
   $('goReview').textContent=pending.length?'Review '+pending.length+' open →':'See summary →';
   $('goReview').onclick=()=>pending.length?inspect(pending[0].i):report();
-  previousRow=undefined;
-  ask('Day brief');
+  resetChat();
+  ask('Day brief',true);
 }
 
 $('interpret').onclick=async()=>{
@@ -503,6 +505,26 @@ async function modelStatus() {
 }
 const prompts=['What first?','Show collections','By zone','Which skips?','Plan my day','Renewals due','Pending balances','Delivery plan'];
 const askRules=el('button','Our rules');
+const alternatives={
+  hi:['पहले क्या देखूँ?','कितने पैसे लेने हैं?','इलाके के हिसाब से','किसकी डिलीवरी रोकनी है?','ड्राइवर को क्या बताऊँ?','किसका रिन्यूअल है?','कुल बकाया कितना है?','डिलीवरी प्लान'],
+  hinglish:['Pehle kya dekhun?','Kitna lena hai?','Zone wise','Kiski delivery rokni hai?','Driver ko kya bataun?','Kiski renewal hai?','Kitna baaki hai?','Delivery plan']
+};
+function resetChat(){
+  generation++;
+  conversation={};
+  lastReply=null;
+  setPrompts($('language').value);
+  $('pastLines').replaceChildren();
+  $('past').open=false;
+  $('forget').hidden=$('past').hidden=true;
+  $('question').value='';
+  $('askButton').disabled=false;
+}
+$('forget').onclick=()=>{
+  resetChat();
+  ask('Day brief',true);
+  $('question').focus();
+};
 askRules.onclick=()=>ask('Our rules');
 const ruleFields=new Map();
 for(const kind of priority){
@@ -578,35 +600,69 @@ $('ruleForm').onsubmit=async e=>{
   }catch(err){$('ruleError').textContent=err.message;}
   finally{$('applyRules').disabled=$('exitRules').disabled=false;}
 };
-for(const question of prompts){
-  const b=el('button',question);
-  b.onclick=()=>ask(question);
-  $('prompts').append(b);
+function setPrompts(lang){
+  const choices=alternatives[lang] || prompts;
+  $('prompts').replaceChildren(...choices.map((label,index)=>{
+    const b=el('button',label);
+    b.onclick=()=>ask(prompts[index],false,label);
+    return b;
+  }),askRules);
+  askRules.textContent=say(lang,'Our rules','हमारे नियम','Hamare rules');
+  $('question').placeholder=say(lang,'Ask about a stop, a payment or a route…','डिलीवरी, समय या बकाया के बारे में पूछिए…','Delivery, time ya balance ke baare mein poochhiye…');
 }
-$('prompts').append(askRules);
-async function ask(question){
+setPrompts('en');
+$('language').onchange=()=>{
+  const lang=$('language').value;
+  setPrompts(lang);
+  if(lastReply) ask(lastReply.question,false,lastReply.label,true);
+  else ask('Day brief',true);
+};
+async function ask(question,initial=false,label=question,replay=false){
   const turn=++generation;
-  const ruleQuestion=asksForRules(question);
-  const answer=plan=>askDay(result,decisions,question,input.date,previousRow,plan);
-  let response=ruleQuestion ? {tool:'owner rules',sources:[],text:active?.book ? describeRules(active.book) :
-    active?.id ? 'Rules not loaded. Open Owner rules to retry.' : 'Save or open a business workspace on this PC to use owner rules.'} : answer();
+  const prior=replay?lastReply.prior:conversation;
+  const mode=$('language').value;
+  const query=prepareTurn(result.stops,question,input.date,prior,mode);
+  const lang=mode==='auto' && label!==question ? conversation.lang??query.lang : query.lang;
+  query.lang=lang;
+  const t=(en,hi,roman)=>say(lang,en,hi,roman);
+  const finish=(focus,account)=>{
+    conversation=rememberTurn(query,result.stops,focus,account);
+    if(initial)return;
+    if(!replay && lastReply){
+      const block=el('div','');
+      block.append(el('b',lastReply.label),el('p',lastReply.text,'dim'));
+      $('pastLines').prepend(block);
+      if($('pastLines').children.length>4) $('pastLines').lastElementChild.remove();
+      $('past').hidden=false;
+    }
+    lastReply={prior,question,label,text:$('reply').textContent};
+    $('forget').hidden=false;
+    if(mode==='auto') setPrompts(lang);
+  };
+  const ruleQuestion=!query.reply && asksForRules(query.question);
+  const answer=plan=>askDay(result,decisions,query.question,input.date,prior.row,plan,lang,query.detail);
+  let response=query.reply ? {tool:query.draft?'preview':'conversation',text:query.reply,draft:query.draft,sources:[]} :
+    ruleQuestion ? {tool:'owner rules',sources:[],text:active?.book ? describeRules(active.book,lang) :
+    active?.id ? t('Rules not loaded. Open Owner rules to retry.','नियम नहीं मिले। Owner rules फिर खोलिए।','Rules nahi mile. Owner rules phir kholiye.') :
+    t('Save or open a business workspace on this PC to use owner rules.','नियम देखने के लिए इस कंप्यूटर पर कारोबार सेव करें या खोलें।','Rules dekhne ke liye is PC par business save ya open kijiye.')} : answer();
   let planner=false, unavailable=false;
-  $('asked').textContent=question+' · '+input.date;
+  $('reply').lang=lang==='hinglish'?'hi-Latn':lang;
+  $('asked').textContent=(initial?t('Day brief','दिन का सारांश','Din ka plan'):label)+' · '+input.date;
   $('sources').replaceChildren();
   $('askButton').disabled=false;
   $('method').textContent='';
-  const lookup=operations.lookup(question);
+  const lookup=query.reply||ruleQuestion ? null : operations.lookup(query.question,lang);
   if(lookup){
-    $('asked').textContent=question+' · Operations';
+    $('asked').textContent=label+' · Operations';
     $('reply').textContent='Checking owner records…';
     const info=await lookup;
     if(turn!==generation) return;
     if(!info){ $('reply').textContent='Workspace refreshed. Ask again to check the latest copy.';return; }
-    previousRow=undefined;
     $('reply').textContent=info.text;
+    finish(undefined,info.source?.id);
     $('method').textContent='Local tools · '+(sample?'fictional example':'owner snapshot')+' · No automatic changes';
     if(info.source){
-      const button=el('button','Open Operations →');
+      const button=el('button',t('Open Operations →','रिकॉर्ड देखें →','Record dekhein →'));
       button.onclick=()=>operations.open(info.source);
       $('sources').append(button);
     }
@@ -630,8 +686,8 @@ async function ask(question){
   }
   if(turn!==generation) return;
   $('askButton').disabled=false;
-  previousRow=response.focus;
   $('reply').textContent=response.text;
+  finish(response.focus);
   if(ruleQuestion && active?.id) {
     const button=el('button','Owner rules · '+input.shop);
     button.onclick=()=>$('rules').click();
@@ -643,7 +699,7 @@ async function ask(question){
     ' · '+result.stops.length+' route '+(result.stops.length===1?'row':'rows')+' · '+result.cases.length+
     (result.cases.length===1?' check':' checks')+' · No automatic changes';
   if(response.draft){
-    const button=el('button','Preview update →');
+    const button=el('button',t('Preview update →','संदेश जाँचें →','Update check karein →'));
     button.onclick=()=>{
       $('add').click();
       $('message').value=response.draft;
@@ -699,7 +755,7 @@ $('messageForm').onsubmit=e=>{
   }catch(error){$('what').textContent=error.message;}
 };
 const operations=operationsPanel({
-  workspace,storage,openSource:()=>show('operations'),showAnswer:ask,
+  workspace,storage,openSource:()=>show('operations'),showAnswer:q=>{resetChat();ask(q);},
   openDraft:(day,roster,shop)=>{
     newDay(true);
     draftShop=shop;

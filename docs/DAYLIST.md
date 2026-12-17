@@ -1,6 +1,14 @@
 # Daylist: start with one dispatch day
 
-**Who it is for:** an operator checking holds, payment instructions and exceptions against one day's list. Open **Daylist.html** for offline tools or **Open Daylist.cmd** on Windows for optional local language help. The [quick start](../pilot/Start%20here.txt) is included. No account or linked device. Currently uses Indian dates, rupees and an English interface with Hindi/Hinglish shortcuts.
+**Who it is for:** an operator checking holds, payment instructions and exceptions against one day's list. Open **Daylist.html** for offline tools or **Open Daylist.cmd** on Windows for optional local language help. The [quick start](../pilot/Start%20here.txt) is included. No account or linked device. Currently uses Indian dates, rupees and an English interface with Hindi, Hinglish and English conversation.
+
+## Try a conversation
+
+Choose the fictional flower route. Ask **#A19 ka time kya hai?** → **aur kitna lena hai?** → **और उनका बकाया कितना है?** → **और उनकी अगली डिलीवरी कब है?** The route supplies the slot and listed amount. Owner records supply the subscription balance and next scheduled visit. Neither is proof of payment or delivery. Try **North mein kitna lena hai?** → **aur South mein?** to change areas.
+
+Auto follows the question's language; select a reply language to reread the answer. **Clear chat** removes the short in-tab history and active reference without changing work. Workday changes reset it too. Use exact IDs (including zeros) for ambiguous names. Check the original note and dates before accepting a preview.
+
+These lookups work without a model. For unmatched questions the launcher can send the current question to local Ollama for a read-only view selection. It does not send the chat transcript, route or owner snapshot. The separate owner console also uses local tools or local Ollama, never a hosted fallback.
 
 ## Before you pilot
 

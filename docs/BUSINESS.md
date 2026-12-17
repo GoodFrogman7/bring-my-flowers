@@ -203,16 +203,11 @@ updates, run the renewal/review engine, and generate the Excel delivery sheet.
 - All posting to WhatsApp groups (sheets, summaries and replies to "Bot, …") is currently **paused** (`GROUP_POSTING_PAUSED` in `src/bot/groupSilence.ts`) until generated sheets match the team's sheets on about 95% of rows. Group messages are still read and stored. While paused, nothing is posted regardless of `GROUP_SHEET_SEND` or `GROUP_NIGHTLY_SUMMARY`.
 - Personal chats are ignored. Owner sheet DMs stay off unless `OWNER_SHEET_DM=1`.
 
-**Answer quality (degradation chain, safest first):**
-
-1. **Cloud AI** (`LLM_PROVIDER=anthropic` or `openai` in `.env`) — question is
-   refined, then answered using **read-only database tools** (deliveries,
-   collections, customer lookup, renewals, review queue). The model cannot
-   change orders, subscriptions, or payments.
-2. **Local read-only tools** — same queries, no API key; handles “who owes the
-   most?”, “how much does X owe?”, “total deliveries today”.
-3. **Local Ollama** — snapshot-based answers when Ollama is running.
-4. **Deterministic fallback** — keyword patterns.
+**Owner questions stay local.** Evidence checks, staff previews and supported
+Hindi/Hinglish lookups run against local records. For other questions local
+Ollama can choose read-only database tools. If the model is unavailable,
+the console uses local shortcuts. To skip inference use `LLM_PROVIDER=tools`.
+Older hosted provider settings also use tools only, regardless of API keys.
 
 **Safe testing:** `npm run sandbox` copies production into `sandbox/` and exposes
 the same commands plus a sandbox dashboard on port 8788. Production is never

@@ -1,5 +1,7 @@
 import type { CaseKind, Check, Decision, dispatchCheck, Stop } from './dispatchCheck';
 import {addDays, todayIST} from './dates';
+import {dispatchSignals,Language,say} from './dayLanguage';
+import type {Detail} from './dayConversation';
 
 /** The planner never sees the roster. Its vocabulary is deliberately read-only. */
 export const tools = ['brief','next','changes','money','holds','identity','zones','handoff','route','unknown'] as const;
@@ -14,6 +16,9 @@ export const intentPrompt = [
   'brief: summary or workload. next: priority/problem to review. changes: items still to review.',
   'money: planned collections only. holds: pauses or skips. identity: ambiguous or duplicate rows.',
   'zones: area breakdown. handoff: human edits or briefing. route: list the planned stops.',
+  'Dispatch Hindi/Hinglish examples: pehle kisko dekhun → next; इलाकों के हिसाब से → zones;',
+  'किसे नहीं भेजना → holds; vasooli kitni karni hai → money; कौन सी एंट्री दो बार है → identity.',
+  'When a name, territory, date or receipt cannot be represented, select unknown. Do not assume a broader scope.',
   'unknown: other topics, specific people, requests to change data, completed deliveries, payment receipts or past/future dates.'
 ].join('\n');
 
@@ -46,10 +51,21 @@ function choose(q:string): Tool {
 
 /** Operator questions, not messages to send. Never turn a name candidate into
  * an identity decision, or a payment claim into handover clearance. */
-export function followUp(item: Check, date: string) {
+export function followUp(item: Check, date: string, lang:Language='en') {
   const rows=item.candidates.map(r=>r.row).join(', ');
   const stop=item.candidates[0];
   const label=stop?.id ? '#'+stop.id : 'this stop';
+  if(lang!=='en'){
+    const ref=stop?.id ? '#'+stop.id : '';
+    const hi=lang==='hi';
+    switch(item.kind){
+      case 'Identity':return hi?'सही #ID और तारीख की पुष्टि करें। नाम से फ़ैसला न करें।':'Sahi #ID aur date confirm kijiye. Sirf naam se faisla na karein.';
+      case 'Payment':return hi?ref+' की रसीद मालिक से जाँच लें। '+date+' को कितना लेना है?':ref+' ki receipt owner se check kar lijiye. '+date+' ko kitna lena hai?';
+      case 'Hold / skip':return hi?ref+' की डिलीवरी '+date+' को रोकनी है? फिर कब शुरू करनी है?':ref+' ki delivery '+date+' ko rokni hai? Phir kab shuru karni hai?';
+      case 'Change':return hi?ref+' के लिए नया समय, तारीख और पता पक्का कर लें।':ref+' ke liye naya time, date aur address confirm kar lijiye.';
+      default:return hi?'मूल संदेश देखकर पूछें कि क्या बदलना है।':'Original message dekh kar poochhiye ki kya badalna hai.';
+    }
+  }
   if(item.kind==='Identity') return rows
     ? 'Which record applies on '+date+'? Check route rows '+rows+' with dispatch before packing.'
     : 'Is this a new stop, a cancellation, or a different service date? Find the original order ID.';
@@ -115,12 +131,14 @@ function collections(stops:Stop[]) {
     else if (p > 0) { positive.push(s); total += BigInt(p); }
   }
   const rupees = '₹'+(total/100n).toLocaleString('en-IN')+(total%100n?'.'+String(total%100n).padStart(2,'0'):'');
-  return {positive,flagged,amount:flagged.length===stops.length ? 'No reliable subtotal' : rupees+' listed across '+positive.length+' positive rows'};
+  return {positive,flagged,rupees:flagged.length===stops.length?null:rupees,
+    amount:flagged.length===stops.length ? 'No reliable subtotal' : rupees+' listed across '+positive.length+' positive rows'};
 }
 
 /** A deterministic answer computed from this tab's current view, never model output. */
 export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, question:string,
-  date:string, previousRow?:number, modelPlan?:unknown): Answer {
+  date:string, previousRow?:number, modelPlan?:unknown,lang:Language='en',detail?:Detail): Answer {
+  const t=(en:string,hi:string,roman:string)=>say(lang,en,hi,roman);
   const {cases,stops}=run;
   const q=normalized(question);
   const refuse = (text:string):Answer=>({text,tool:'refuse',sources:[]});
@@ -161,15 +179,33 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
     matches.push(row);
   }
   if (ids.length || matches.length) {
-    if (!matches.length) return refuse('No exact ID on this route. Check spelling, leading zeros and date.');
+    if (!matches.length) return refuse(t('No exact ID on this route. Check spelling, leading zeros and date.',
+      'इस रूट पर यह #ID नहीं मिली। शुरू के शून्य और तारीख जाँच लें।','Is route par ye #ID nahi mili. Shuru ke zero aur date check kar lijiye.'));
     if (matches.length!==1 || ids.some(id=>id!==matches[0].id) || !matches[0].id ||
         stops.filter(s=>s.id===matches[0].id).length!==1) {
-      return {text:'I can’t identify a single stop. Compare these source rows before deciding.',sources:matches.map(rowSource),tool:'lookup'};
+      return {text:t('I can’t identify a single stop. Compare these source rows before deciding.',
+        'एक ही ग्राहक तय नहीं हो पाया। नीचे की पंक्तियाँ देखकर सही #ID बताइए।',
+        'Ek customer confirm nahi ho paaya. Neeche ki rows dekh kar sahi #ID bataiye.'),sources:matches.map(rowSource),tool:'lookup'};
     }
     const s=matches[0];
     const related=checks.filter(({c})=>c.candidates.includes(s));
-    return {tool:'lookup',focus:s.row,text:describe(s)+'\n'+related.length+' related checks. Confirm identity and timing in the source.',
-      sources:[rowSource(s),...related.map(checkRef)]};
+    const sources=[rowSource(s),...related.map(checkRef)];
+    if(detail){
+      const p=listedPaise(s.collect);
+      const amount=p===null ? null : '₹'+(p/100).toLocaleString('en-IN',{maximumFractionDigits:2});
+      const field=detail==='slot' ? t('Planned time: ','तय समय: ','Planned time: ')+s.slot :
+        detail==='zone' ? t('Area: ','इलाका: ','Area: ')+s.zone :
+        t('Listed to collect: '+amount+'. Not a receipt.', 'लिस्ट के मुताबिक '+amount+' लेने हैं। यह रसीद नहीं है।',
+          'List ke hisaab se '+amount+' lene hain. Ye receipt nahi hai.');
+      const listed=detail==='collect'?amount:s[detail];
+      return {tool:'lookup',focus:s.row,sources,text:s.name+' #'+s.id+' · '+(listed?field:
+        t('Not clearly listed. Check the source row.','लिस्ट में साफ़ नहीं है। मूल पंक्ति जाँचें।','List mein clear nahi hai. Source row check kijiye.'))};
+    }
+    const where=[s.name,'#'+s.id,s.zone,s.slot].filter(Boolean).join(' · ');
+    return {tool:'lookup',focus:s.row,text:t(describe(s)+'\n'+related.length+' related checks. Confirm identity and timing in the source.',
+      where+'\n'+(s.collect?'लिस्ट के अनुसार लेना है: '+s.collect:'रकम नहीं लिखी है।')+' · जाँच: '+related.length,
+      where+'\n'+(s.collect?'List ke hisaab se lena hai: '+s.collect:'Amount nahi likha hai.')+' · Checks: '+related.length),
+      sources};
   }
   const areas = [...new Set(stops.map(s=>normalized(s.zone)).filter(z=>z && body.includes(' '+z+' ')))];
   if(areas.length>1) return refuse('Ask for one zone at a time, or try “By zone” for the whole route.');
@@ -186,32 +222,45 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
   switch(tool) {
     case 'next': {
       const first = pending.sort((a,b)=>priority.indexOf(a.c.kind)-priority.indexOf(b.c.kind))[0];
-      return first ? list(first.c.title+' · '+first.c.kind+'\n'+followUp(first.c,date),[first]) :
-        list('Review complete. Verify '+edits.length+' flagged edits in your original sheet before dispatch.',edits);
+      return first ? list(first.c.title+' · '+first.c.kind+'\n'+followUp(first.c,date,lang),[first]) :
+        list(t('Review complete. Verify '+edits.length+' flagged edits in your original sheet before dispatch.',
+          'समीक्षा पूरी है। मूल शीट में '+edits.length+' बदलाव जाँच लें।','Review poora hai. Original sheet mein '+edits.length+' changes check kar lijiye.'),edits);
     }
     case 'brief':
-      if (zone) return {tool,text:prefix+subset.length+' route rows',sources:subset.map(rowSource)};
+      if (zone) return {tool,text:prefix+subset.length+t(' route rows',' डिलीवरी प्लान में हैं।',' deliveries plan mein hain.'),sources:subset.map(rowSource)};
+      if(lang!=='en') return list(t('',date+' के लिए '+stops.length+' डिलीवरी प्लान में हैं। '+pending.length+' मामलों की जाँच बाकी है।\nबदलाव के लिए चिह्नित: '+edits.length,
+        date+' ke liye '+stops.length+' deliveries planned hain. '+pending.length+' checks baaki hain. Changes ke liye flagged: '+edits.length),pending);
       return list(stops.length+(stops.length===1?' planned stop':' planned stops')+' · '+
         pending.length+(pending.length===1?' open check':' open checks')+' · '+edits.length+' flagged for edit.\n'+
         (pending.length?'Check the source for each update before packing.':'Check any edits against your source sheet.'), pending);
     case 'money': {
-      const {positive,flagged,amount}=collections(subset);
-      const alerts=checks.filter(({c})=>c.kind==='Payment'||/\b(paid|payment|collect|cash|upi|hdtnp)\b/i.test(c.source));
-      return {tool,text:(prefix||'Full route · ')+amount+'. '+flagged.length+' excluded (blank, uncertain or duplicate). Before edits; not money received.\n'+
+      const {positive,flagged,amount,rupees}=collections(subset);
+      const alerts=checks.filter(({c})=>c.kind==='Payment'||dispatchSignals(c.source).payment||/\bhdtnp\b/i.test(c.source));
+      return {tool,text:(prefix||t('Full route · ','पूरा रूट · ','Poora route · '))+t(
+        amount+'. '+flagged.length+' excluded (blank, uncertain or duplicate). Before edits; not money received.\n'+
         alerts.length+' payment-related checks on the full route. Verify with the owner.',
+        (rupees?'लिस्ट के मुताबिक '+rupees+' लेने हैं।':'रकम साफ़ नहीं है।')+(flagged.length?' बाहर रखी गई पंक्तियाँ: '+flagged.length+'।':'')+' यह मिली हुई रकम नहीं है।',
+        (rupees?'List ke hisaab se '+rupees+' lene hain.':'Amount clear nahi hai.')+(flagged.length?' Excluded rows: '+flagged.length+'.':'')+' Ye received payment nahi hai.'),
         sources:[...alerts.map(checkRef),...positive.map(rowSource),...flagged.map(s=>({...rowSource(s),label:'Excluded · '+s.row+' · '+s.name}))]};
     }
-    case 'changes': return list(pending.length+' checks still need a decision.',pending);
+    case 'changes': return list(pending.length+t(' checks still need a decision.',' मामलों पर फ़ैसला बाकी है।',' checks par faisla baaki hai.'),pending);
     case 'holds':
     case 'identity': {
-      const items=checks.filter(({c})=>tool==='identity'?c.kind==='Identity':c.kind==='Hold / skip'||/\b(hold|skip|pause|hdtnp)\b/i.test(c.source));
-      return list(items.length+(tool==='identity'?' identity checks':' possible pauses or skips')+' across all checks. Verify dates in the messages.',items);
+      const items=checks.filter(({c})=>tool==='identity'?c.kind==='Identity':c.kind==='Hold / skip'||
+        (c.kind==='Identity'&&dispatchSignals(c.source).hold));
+      const names=[...new Set(items.filter(({c})=>c.kind!=='Identity').map(({c})=>c.title))];
+      return list(items.length+(tool==='identity'?t(' identity checks',' पहचान की जाँच',' identity checks'):
+        t(' possible pauses or skips',' डिलीवरी रोकने के अनुरोध',' possible holds ya skips'))+
+        (names.length?' · '+names.slice(0,5).join(', '):'')+
+        t('. Verify dates in the messages.','। तारीख और #ID की पुष्टि करें।','. Date aur #ID confirm kijiye.'),items);
     }
     case 'handoff': {
       const ordered = pending.sort((a,b)=>priority.indexOf(a.c.kind)-priority.indexOf(b.c.kind));
-      const queue = ordered.map(({c})=>c.title+' — '+followUp(c,date));
+      const queue = ordered.map(({c})=>c.title+' — '+followUp(c,date,lang));
       const changes = edits.map(({i,c})=>'Check edit · '+c.title+': '+decisions.get(i)!.reason);
-      return list([edits.length+' flagged edits to verify. '+pending.length+' open. Nothing sent.',
+      return list([t(edits.length+' flagged edits to verify. '+pending.length+' open. Nothing sent.',
+        edits.length+' बदलाव जाँचें। '+pending.length+' मामले बाकी हैं। कुछ नहीं भेजा गया।',
+        edits.length+' edits verify karein. '+pending.length+' checks baaki hain. Kuch nahi bheja.'),
         ...queue,...changes].join('\n\n'),[...ordered,...edits]);
     }
     case 'zones': {
@@ -219,7 +268,9 @@ export function askDay(run:Run, decisions:ReadonlyMap<number, Decision>, questio
       for(const s of subset) counts.set(s.zone||'No zone',(counts.get(s.zone||'No zone')??0)+1);
       return {tool,text:[...counts].map(([z,n])=>z+': '+n).join(' · '),sources:subset.map(rowSource)};
     }
-    case 'route': return {tool,text:prefix+subset.length+' route rows before edits.',sources:subset.map(rowSource)};
-    default: return {tool:'unknown',text:'I need a clearer question. Try “What should I check first?”, “Show collections” or a full alias like #A18.',sources:[]};
+    case 'route': return {tool,text:prefix+subset.length+t(' route rows before edits.',' स्टॉप, बदलाव से पहले।',' stops, edits se pehle.'),sources:subset.map(rowSource)};
+    default: return {tool:'unknown',text:t('I need a clearer question. Try “What should I check first?”, “Show collections” or a full alias like #A18.',
+      'आप रूट, बकाया या किसी ग्राहक की बात कर रहे हैं? नाम या #ID से भी पूछ सकते हैं।',
+      'Aap route, balance ya kisi customer ke baare mein poochh rahe hain? Naam ya #ID se bhi poochh sakte hain.'),sources:[]};
   }
 }

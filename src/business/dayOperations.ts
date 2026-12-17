@@ -1,4 +1,5 @@
 import {addDays,todayIST} from './dates';
+import {Language,say} from './dayLanguage';
 import {validDate} from './daySnapshot';
 import {parseStops} from './dispatchCheck';
 
@@ -116,41 +117,56 @@ export function needsOperationScope(question:string){
   return /\b(?:renew(?:al)?s?|subscri(?:ptions?|bers?)|memberships?|balances?|next delivery|(?:pending|outstanding|unpaid) (?:payments?|collections?|amounts?)|delivery plan|scheduled deliveries|planned visits|plan deliveries)\b/i.test(question);
 }
 
-export function operationAnswer(book:Operations,query:OperationQuery,day:string,today=todayIST()){
+export function operationAnswer(book:Operations,query:OperationQuery,day:string,today=todayIST(),lang:Language='en'){
+  const t=(en:string,hi:string,roman:string)=>say(lang,en,hi,roman);
   const {view,id}=query;
   const date=query.date??day;
   const groups=operationRows(book,date);
   const matches=(row:{id:string})=>!id || row.id===id;
-  const prefix=(book.preview?'Preview · ':'')+(book.asOf!==today?'Older or future snapshot · ':'')+
-    'Owner records · '+book.asOf+' IST'+(id?' · #'+id:'')+
-    (book.warnings.length?' · Check source notes in Operations':'')+'\n';
-  const missing='No matching record in this snapshot. Check the owner console.';
+  const prefix=(book.preview?'Preview · ':'')+(book.asOf!==today?t('Older or future snapshot · ','आज का रिकॉर्ड नहीं है · ','Aaj ka record nahi hai · '):'')+
+    t('Owner records · ','मालिक का रिकॉर्ड · ','Owner ka record · ')+book.asOf+' IST'+(id?' · #'+id:'')+
+    (book.warnings.length?t(' · Check source notes in Operations',' · Operations में नोट देखें',' · Operations ke notes dekhein'):'')+'\n';
+  const missing=t('No matching record in this snapshot. Check the owner console.',
+    'इस कॉपी में रिकॉर्ड नहीं मिला। मालिक के रिकॉर्ड में जाँच लें।','Is copy mein record nahi mila. Owner ke records check kijiye.');
   const summary=(rows:{name:string;id:string}[])=>rows.length?'\n'+rows.slice(0,4).map(r=>(r.name||'No name')+' #'+r.id).join(' · ')+
     (rows.length>4?' · +'+(rows.length-4)+' more':''):'';
   let text:string;
   if(view==='balances'){
     const rows=groups.balances.filter(matches);
+    if(id && !rows.length && !book.subscriptions.some(matches)) return {text:prefix+missing,source:null};
     const sum=rows.reduce((n,row)=>n+row.paise,0);
-    text=rows.length ? money(sum)+' pending across '+rows.length+' active '+(rows.length===1?'account':'accounts')+'. '+
-      'These are cycle balances, not cash collected or amounts to collect on this route.'+summary(rows) :
-      'No positive pending balance listed for active subscriptions. This does not confirm payment.';
+    text=rows.length ? money(sum)+t(' pending across '+rows.length+' active '+(rows.length===1?'account':'accounts')+'. '+
+      'These are cycle balances, not cash collected or amounts to collect on this route.',
+      ' बकाया है ('+rows.length+' खाते)। यह सदस्यता का बकाया है, इस रूट की वसूली नहीं।',
+      ' baaki hain ('+rows.length+(rows.length===1?' account':' accounts')+'). Ye subscription balance hai, is route ka collection nahi.')+summary(rows) :
+      t('No positive pending balance listed for active subscriptions. This does not confirm payment.',
+      'सक्रिय सदस्यता पर बकाया नहीं दिख रहा। इससे भुगतान साबित नहीं होता।',
+      'Active subscription par balance nahi dikh raha. Ye payment ka proof nahi hai.');
   }else if(view==='renewals'){
-    text=groups.renewals.length+' renewal '+(groups.renewals.length===1?'check':'checks')+
-      ' · last scheduled date in the preceding 21 days. Confirm completion, gifts and holds before contacting anyone.'+summary(groups.renewals);
+    text=groups.renewals.length+t(' renewal '+(groups.renewals.length===1?'check':'checks')+
+      ' · last scheduled date in the preceding 21 days. Confirm completion, gifts and holds before contacting anyone.',
+      ' सदस्यताओं का रिन्यूअल जाँचें। पिछले 21 दिनों की आखिरी तय तारीख के आधार पर। पहले डिलीवरी, गिफ़्ट और होल्ड जाँच लें।',
+      ' renewals check karne hain. Pichhle 21 din ki last planned date ke hisaab se. Pehle delivery, gifts aur holds verify kijiye.')+summary(groups.renewals);
   }else if(view==='subscriptions'){
     const rows=book.subscriptions.filter(matches);
+    if(id && !rows.length) return {text:prefix+missing,source:null};
     const counts=['ACTIVE','HOLD','CLOSED'].map(state=>rows.filter(s=>s.status===state).length);
-    text=!rows.length ? missing : rows.length+(rows.length===1?' subscription':' subscriptions')+' · '+counts[0]+' active · '+counts[1]+' on hold · '+counts[2]+' closed.'+
+    text=!rows.length ? missing : rows.length+t((rows.length===1?' subscription':' subscriptions')+' · '+counts[0]+' active · '+counts[1]+' on hold · '+counts[2]+' closed.',
+      ' सदस्यताएँ · '+counts[0]+' चालू · '+counts[1]+' होल्ड पर · '+counts[2]+' बंद।',
+      ' subscriptions · '+counts[0]+' active · '+counts[1]+' hold par · '+counts[2]+' band.')+
       (id ? '\n'+rows.slice(0,5).map(r=>r.name+' · '+r.plan+' · S'+r.ref).join('\n') : '');
   }else if(id){
     const next=book.visits.filter(v=>matches(v) && v.date>=today).sort((a,b)=>a.date.localeCompare(b.date))[0];
-    return {text:prefix+(next?'Next listed visit: '+next.date+' · '+next.name+' · '+(next.slot||'no time listed')+'. Not proof of delivery.':missing),
+    return {text:prefix+(next?t('Next listed visit: ','अगली तय डिलीवरी: ','Agli planned delivery: ')+next.date+' · '+next.name+' · '+
+      (next.slot||t('no time listed','समय नहीं लिखा है','time nahi likha hai'))+t('. Not proof of delivery.','। यह सिर्फ़ प्लान है।','. Ye sirf plan hai.'):missing),
       source:next ? {...query,date:next.date} : null};
   }else{
     if(!validDate(date)||date<book.asOf||date>addDays(book.asOf,horizon))
-      return {text:prefix+'Choose a date from '+book.asOf+' to '+addDays(book.asOf,horizon)+'.',source:null};
-    text=groups.visits.length+' planned '+(groups.visits.length===1?'visit':'visits')+
-      ' listed for '+date+'. Check current changes before dispatch. No delivery confirmed.'+summary(groups.visits);
+      return {text:prefix+t('Choose a date from ','इन तारीखों के बीच की तारीख चुनिए: ','In dates ke beech ki date chuniye: ')+book.asOf+' – '+addDays(book.asOf,horizon)+'.',source:null};
+    text=groups.visits.length+t(' planned '+(groups.visits.length===1?'visit':'visits')+
+      ' listed for '+date+'. Check current changes before dispatch. No delivery confirmed.',
+      ' डिलीवरी '+date+' के प्लान में हैं। भेजने से पहले बदलाव जाँच लें।',
+      ' deliveries '+date+' ke plan mein hain. Bhejne se pehle changes check kar lijiye.')+summary(groups.visits);
   }
   return {text:prefix+text,source:{...query,date}};
 }

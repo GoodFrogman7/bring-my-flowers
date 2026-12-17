@@ -159,7 +159,7 @@ source). Test updates, sheets, and Q&A without touching live data.
 | `dashboard` | Open the owner dashboard on port 8788 |
 | `status` | Pending updates, review count |
 
-The sandbox uses the same owner Q&A configuration as the business console. Selecting `LLM_PROVIDER=anthropic` or `LLM_PROVIDER=openai` and providing that service’s API key enables hosted Q&A. In those modes the selected service receives the question and tool results, including customer data.
+The sandbox uses the same local-only owner Q&A configuration as the business console. Legacy hosted provider settings select local tools, even with API keys present. Use `LLM_PROVIDER=ollama` to enable on-device inference.
 
 ### Owner Console (Windows app for your uncle)
 

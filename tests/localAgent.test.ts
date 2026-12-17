@@ -25,6 +25,20 @@ function scripted(raw: unknown) {
 }
 
 describe('owner local agent', () => {
+  it('keeps Hindi and Hinglish references exact and refuses unverified receipts without model help', async () => {
+    const model = scripted(lookup('get_deliveries'));
+    db.pragma('query_only = ON');
+    const ask = (q:string, history:string[]=[])=>answerLocalQuestion(model, {db,today}, q, history);
+    const first = '#101 ka kitna baaki hai?';
+    for (const reply of [await ask(first), await ask('और उनका बकाया कितना है?', [first])]) {
+      expect(reply.answer).toContain('₹1,450');
+      expect(reply.sources).toEqual(['Customer register · #101']);
+    }
+    expect((await ask('और उनका बकाया कितना है?', ['#101 #102'])).answer).toContain('#ID');
+    expect((await ask('क्या पैसे मिल गए?', [first])).answer).toContain('रसीद');
+    expect(model.plan).not.toHaveBeenCalled();
+  });
+
   it.each(['Hold Riya Example', 'Please hold Riya Example', 'Skip one week for Riya Example', 'HDTNP\nRiya Example'])
     ('routes explicit staff instructions to a read-only preview without inference: %s', async question => {
       const model = scripted(lookup('get_shop_policy', { topic: 'holds' }));

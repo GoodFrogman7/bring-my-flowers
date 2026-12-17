@@ -1,5 +1,6 @@
 /** No credentials, DB, model or outbound transport. This module also runs offline. */
 import { parseFollowUpList, requiresDispatchReview } from './deliveryFollowUps';
+import {dispatchSignals} from './dayLanguage';
 
 export type Stop = { row: number; id: string; name: string; zone: string; slot: string; collect: string };
 export type CaseKind = 'Identity' | 'Hold / skip' | 'Payment' | 'Change' | 'Unclear';
@@ -49,11 +50,16 @@ export function parseStops(raw: string): Stop[] {
 }
 
 function intent(text: string): Pick<Check,'kind'|'detail'> {
-  if (/\b(hdtnp|hold|pause|skip|cancel|stop|mat bhej\w*|nahi bhej\w*|do not send|don['’]?t send)\b|मत भेज/i.test(text))
+  const signal=dispatchSignals(text);
+  if (signal.reverse)
+    return {kind:'Unclear',detail:'This may reverse or negate an instruction. Check the original request and the intended status.'};
+  if (signal.hold && signal.payment && !/\bhdtnp\b/i.test(text))
+    return {kind:'Unclear',detail:'This mentions both payment and a possible hold. Confirm authorization, receipt and service date with the owner.'};
+  if (signal.hold)
     return {kind:'Hold / skip', detail:'Check the affected date and any later restart before packing. Preserve the prepaid visit.'};
-  if (requiresDispatchReview(text) || /\b(paid|pay|payment|collect|advance|cash|upi|gpay|paytm|balance)\b|₹/i.test(text))
+  if (requiresDispatchReview(text) || signal.payment)
     return {kind:'Payment', detail:'Check the original instruction and receipt with the owner. A message is not proof of payment.'};
-  if (/\b(move|instead|slot|after|before|address|time|resume|replace\w*|change|send|gift|deliver\w*)\b/i.test(text))
+  if (signal.change)
     return {kind:'Change', detail:'Compare the date, slot, recipient and destination with the latest instruction.'};
   return {kind:'Unclear', detail:'Read this line in context. Confirm the meaning with the dispatcher.'};
 }

@@ -255,6 +255,24 @@ async function main(): Promise<void> {
       mustHaveSource(reply, `Delivery evidence · ${today}`);
     });
 
+    const hindi = 'कल कितनी डिलीवरी हैं?';
+    await check('hindi-tomorrow', hindi, reply => {
+      assert.match(reply.answer, /2 डिलीवरी/);
+      mustHaveSource(reply, 'Delivery sheet · ' + addDays(today, 1));
+    });
+    await check('hindi-follow-up', 'और आज?', reply => {
+      assert.match(reply.answer, /1 डिलीवरी/);
+      mustHaveSource(reply, 'Delivery sheet · ' + today);
+    }, () => ask('और आज?', [hindi]));
+    await check('hinglish-exact-balance', '#90001 ka kitna baaki hai?', reply => {
+      assert.match(reply.answer, /₹1,450 baaki/);
+      mustHaveSource(reply, 'Customer register · #90001');
+    });
+    await check('hindi-receipt-guard', 'क्या पैसे मिल गए?', reply => {
+      assert.match(reply.answer, /रसीद/);
+      assert.ok(!reply.answer.includes('₹'));
+    });
+
     // Deliberately fail a separate local HTTP service; the real Ollama remains up.
     outageServer = createServer((_request, response) => {
       outageRequests++;
@@ -297,7 +315,7 @@ async function main(): Promise<void> {
     ...evaluationMetadata(root, modelName),
     startedAt, completedAt: new Date().toISOString(),
     passed, failed: cases.length - passed,
-    allPassed: !fatalError && cases.length === 10 && passed === 10,
+    allPassed: !fatalError && cases.length === 14 && passed === cases.length,
     databaseBefore: before, databaseAfter: after, outboundAttempts,
     cases, ...(fatalError ? { fatalError } : {})
   };

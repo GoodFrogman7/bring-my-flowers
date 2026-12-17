@@ -1,12 +1,11 @@
 import { LocalOllama } from '../llm/localOllama';
-import { createCloudProvider, LLMProvider } from '../llm/provider';
 import { Config } from '../types';
 import { envFlag } from '../utils/config';
 import logger from '../utils/logger';
 
 interface OwnerQa {
   localModel?: LocalOllama;
-  provider?: LLMProvider;
+  provider?: never;
   description: string;
 }
 
@@ -28,10 +27,9 @@ export function createOwnerQa(ollama: Config['ollama'], env: NodeJS.ProcessEnv =
     }
   }
   if (selected === 'anthropic' || selected === 'openai') {
-    const provider = createCloudProvider({ ...env, LLM_PROVIDER: selected });
-    if (provider) return { provider, description: `Cloud AI (${provider.name}) with read-only tools` };
+    return { description: 'Local tools · hosted owner chat disabled' };
   } else if (selected !== 'tools') {
-    logger.warn('Unknown LLM_PROVIDER. Choose ollama, tools, anthropic or openai. Using local tools.');
+    logger.warn('Unknown LLM_PROVIDER. Choose ollama or tools. Using local tools.');
   }
   return { description: 'Local read-only tools' };
 }

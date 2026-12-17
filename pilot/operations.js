@@ -1,6 +1,7 @@
 import {horizon,operationRows,operationQuery,operationAnswer,needsOperationScope,plannedRoster,money,validateOperations} from '../src/business/dayOperations';
 import {addDays,todayIST} from '../src/business/dates';
 import {listedPaise} from '../src/business/dayAgent';
+import {say} from '../src/business/dayLanguage';
 
 const $=id=>document.getElementById(id);
 const el=(tag,value)=>{
@@ -193,7 +194,7 @@ export function operationsPanel({workspace,storage,openSource,openDraft,showAnsw
       openDraft(day,roster,current);
     }catch(e){if(turn===request) $('draftError').textContent=e.message;}
   };
-  function lookup(question) {
+  function lookup(question,lang) {
     const query=operationQuery(question);
     if(!query) return needsOperationScope(question) ? Promise.resolve({
       text:'I can only look up supported records. Try “Pending balances”, “Renewals due”, “Subscription for #007” or “Delivery plan for tomorrow”. Nothing changed.',
@@ -202,8 +203,10 @@ export function operationsPanel({workspace,storage,openSource,openDraft,showAnsw
     const turn=request;
     return Promise.resolve(loading).then(()=>{
       if(turn!==request) return null;
-      if(!book) return {text:error||'No owner snapshot connected. Open Operations for setup. A route alone cannot establish subscription records.',source:query};
-      return operationAnswer(book,query,input.date);
+      if(!book) return {text:error||say(lang,'No owner snapshot connected. Open Operations for setup. A route alone cannot establish subscription records.',
+        'मालिक का रिकॉर्ड जुड़ा नहीं है। Operations खोलिए। सिर्फ़ रूट से सदस्यता का बकाया पता नहीं चलता।',
+        'Owner ka record connected nahi hai. Operations kholiye. Sirf route se subscription balance nahi pata chalta.'),source:{...query,id:undefined}};
+      return operationAnswer(book,query,input.date,undefined,lang);
     });
   }
   function open(source){

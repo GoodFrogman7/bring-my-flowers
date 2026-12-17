@@ -76,6 +76,12 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 #opsLink,#opsWarnings{margin:0}#opsWarnings{color:var(--rust)}#opsCode{font-family:monospace}
 #opsContext,#opsListTitle,#opsReadme,#opsPreview{overflow-wrap:anywhere}
 @media(max-width:700px){.opsTiles{grid-template-columns:1fr 1fr}.opsTiles button{padding:10px;font-size:13px}.tabs{flex-wrap:wrap}.opsTools label{width:100%}.tabs .row{justify-content:space-between;width:100%}}
+.conversationTools{gap:8px}.conversationTools select{width:auto;max-width:100%;font-size:14px;margin:0;padding:5px 8px}
+#asked{text-transform:none;letter-spacing:0;font-size:14px}
+#past{margin:0;border-top:1px solid var(--line);padding-top:12px}
+#past p{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 12px}
+#pastLines{max-height:280px;overflow:auto;padding-right:6px}
+#forget{font-size:13px;padding:5px 9px}#reply:lang(hi){line-height:1.7}
 @media print{.agentGrid,.tabs,#review,#route,#operations{display:none!important}}
 </style>
 </head>
@@ -98,7 +104,11 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 </div><button id="add">+ Add update</button></div>
 <section id="ask" class="agentGrid">
 <div class="panel agentBox stack">
-<div class="row spread"><h2>What needs attention?</h2><span id="engine" class="badge">Local tools</span></div>
+<div class="row spread"><h2>What needs attention?</h2><div class="row conversationTools">
+<select id="language" aria-label="Reply language" title="Reply language">
+<option value="auto">Auto · भाषा</option><option value="hi">हिन्दी</option>
+<option value="hinglish">Hinglish</option><option value="en">English</option>
+</select><span id="engine" class="badge">Local tools</span></div></div>
 <form class="askBar row" id="askForm" autocomplete="off">
 <input type="text" id="question" aria-label="Ask about this workday" maxlength="500" spellcheck="false" placeholder="Ask about a stop, a payment or a route…" required>
 <button class="primary" id="askButton">Ask →</button></form>
@@ -106,7 +116,8 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 <div class="answer" aria-live="polite">
 <div id="asked" class="tagline"></div><p id="reply"></p>
 <div id="sources" class="row"></div></div>
-<span class="dim small" id="method"></span>
+<div class="row spread"><span class="dim small" id="method"></span><button id="forget" hidden>Clear chat</button></div>
+<details id="past" hidden><summary>Earlier answers · this workday only</summary><div id="pastLines"></div></details>
 </div>
 <div class="panel pad stack today"><h2>Before dispatch</h2>
 <div id="priorities"></div>

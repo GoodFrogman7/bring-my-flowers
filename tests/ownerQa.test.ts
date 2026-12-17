@@ -145,8 +145,21 @@ describe('owner assistant configuration', () => {
     expect(createOwnerQa(config, { BUSINESS_USE_OLLAMA: '1', LLM_PROVIDER: 'tools' }).localModel).toBeUndefined();
   });
 
-  it('requires an explicit provider selection before using a hosted service', () => {
-    expect(createOwnerQa(config, { LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test' }).provider?.name).toBe('openai');
+  it('never contacts hosted services, even with old settings or an injected provider', async () => {
+    for (const provider of ['openai','anthropic']) {
+      const qa = createOwnerQa(config, { LLM_PROVIDER: provider, OPENAI_API_KEY: 'test', ANTHROPIC_API_KEY: 'test' });
+      expect(qa.provider).toBeUndefined();
+      expect(qa.description).toMatch(/hosted owner chat disabled/);
+    }
+    const db = openDb(':memory:');
+    try {
+      const chat = vi.fn();
+      const assistant = new GroupAssistant({db, sender: new DashboardMessageSender(), groupJid:'demo', provider:{name:'cloud-test', chat}});
+      for (const q of ['Who owes us the most?', 'कितना बकाया है?', 'Tell me a joke']) {
+        expect((await assistant.answerDetailed(q, '2026-12-07')).mode).toBe('local-tools');
+      }
+      expect(chat).not.toHaveBeenCalled();
+    } finally { db.close(); }
     const invalid = createOwnerQa({ ...config, endpoint: 'https://outside.example' }, {
       LLM_PROVIDER: 'ollama', OPENAI_API_KEY: 'test'
     });

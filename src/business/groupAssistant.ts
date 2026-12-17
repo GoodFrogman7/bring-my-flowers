@@ -16,11 +16,12 @@ import { GROUP_POSTING_PAUSED } from '../bot/groupSilence';
 import { buildProcurement, loadFlowers } from './assignment';
 import { renewalsDue } from './paymentRun';
 import { todayIST, addDays } from './dates';
-import { LLMProvider } from '../llm/provider';
+import type { LLMProvider } from '../llm/provider';
 import { LocalOllama, LocalOllamaError } from '../llm/localOllama';
 import { answerBusinessTermQuestion, answerEvidenceQuestion, answerLocalQuestion, isStaffInstruction, OwnerAnswer } from './localAgent';
 import { getSourceFreshness } from './deliveryEvidence';
-import { answerQuestion, answerWithLocalToolDetails } from './qaAgent';
+import {ownerConversation} from './ownerConversation';
+import { answerWithLocalToolDetails } from './qaAgent';
 import logger from '../utils/logger';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -244,7 +245,7 @@ export interface GroupAssistantOptions {
   groupJid: string;
   ollama?: OllamaClient;
   localModel?: LocalOllama;
-  /** Cloud LLM. When set, questions are refined and answered with read-only tools. */
+  /** @deprecated Kept for old callers only. Owner questions never leave the PC. */
   provider?: LLMProvider;
   delSheetDir?: string;
   today?: () => string;
@@ -335,7 +336,7 @@ export class GroupAssistant {
   }
 
   private async answerDetailedRaw(question: string, today: string, history: readonly string[] = []): Promise<OwnerAnswer> {
-    const { db, localModel, provider } = this.options;
+    const { db, localModel } = this.options;
     const preview = /^\s*preview\s*:[ \t]?([\s\S]*)$/i.exec(question);
     if (preview) {
       if (!preview[1].trim()) return { mode: 'preview', answer: 'Paste the original staff update after “Preview:”.' };
@@ -348,6 +349,10 @@ export class GroupAssistant {
     if (evidence) return evidence;
 
     if (isStaffInstruction(question)) return previewGroupUpdate(db, question, today);
+    if (!localModel) {
+      const direct=ownerConversation({db,today},question,history);
+      if(direct) return direct;
+    }
 
     let mode = 'local-tools';
     if (localModel) {
@@ -358,12 +363,6 @@ export class GroupAssistant {
         if (!(error instanceof LocalOllamaError)) throw error;
         logger.warn({ reason: error.kind }, 'Local agent could not complete this lookup');
         mode = `local-tools (Ollama fallback: ${error.kind})`;
-      }
-    } else if (provider) {
-      try {
-        return { answer: await answerQuestion({ provider, db, today }, question), mode: `cloud (${provider.name})` };
-      } catch (error) {
-        logger.warn({ provider: provider.name }, 'Cloud Q&A failed — falling back to local answering');
       }
     }
 

@@ -10,6 +10,12 @@ One-minute trial
 - Try examples: choose flowers, meals or milk. All names are fictional.
 - Click Plan my day. Open a source line and check the original message.
 - Ask “Show collections” or “kiski delivery rokni hai?”
+- In the flower example, try these questions one after another:
+  “#A19 ka time kya hai?” → “aur kitna lena hai?” → “और उनका बकाया?”
+  The route amount and subscription balance can differ. Neither proves
+  payment. Ask “साउथ में कितना लेना है?” to switch to a whole area.
+- Leave Reply language on Auto, or choose Hindi, Hinglish or English.
+  Clear chat forgets the conversation, not your route or decisions.
 - Compare “Show collections” (one route) with “Pending balances” (active
   subscription cycles). Try “Who needs renewal?” > Open Operations.
 - Type “Skip #A17 this week” in the flower example. Preview it. No order

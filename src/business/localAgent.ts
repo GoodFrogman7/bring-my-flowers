@@ -4,6 +4,7 @@ import { previewGroupUpdate } from './groupUpdates';
 import { runLocalTool, validateLocalToolCall } from './localToolResults';
 import { MAX_HISTORY_CHARS, MAX_HISTORY_QUESTIONS, MAX_QUESTION_CHARS } from './ownerChatLimits';
 import { qaToolDefinitions, QaToolContext } from './qaTools';
+import {ownerConversation} from './ownerConversation';
 
 export interface OwnerAnswer {
   answer: string;
@@ -373,6 +374,8 @@ export async function answerLocalQuestion(
   if (unsupportedMetric.test(question)) return { mode: 'local-tools', answer: unsupported };
   const evidence = answerEvidenceQuestion(context, question, history);
   if (evidence) return evidence;
+  const direct=ownerConversation(context,question,history);
+  if (direct) return direct;
   const previousQuestions = history.slice(-MAX_HISTORY_QUESTIONS).map(q => q.slice(0, MAX_HISTORY_CHARS));
   const lookupQuestion = contextualQuestion(question, previousQuestions, context.today);
   const prompt = JSON.stringify({ todayIST: context.today, previousQuestions, currentQuestion: lookupQuestion });
