@@ -1,3 +1,4 @@
+import { pendingRow } from '../payment/paymentReview';
 import * as XLSX from 'xlsx';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -213,13 +214,15 @@ export class ExcelManager implements DataStore {
     });
   }
 
-  async updateOrderPayment(orderId: string, paymentId: string): Promise<void> {
+  async confirmOrderPayment(expected: Order, receipt: string): Promise<boolean> {
     return this.withLockedWrite(() => {
-      const order = this.updateRow<Order>(SHEET.orders, o => o.order_id === orderId, o => {
-        o.payment_status = 'PAID';
-        o.payment_id = paymentId;
-      });
-      if (order) logger.info({ order_id: orderId, payment_id: paymentId }, 'Order payment updated');
+      const workbook = this.readWorkbook();
+      const orders = this.sheetRows<Order>(workbook, SHEET.orders);
+      const index = pendingRow(orders, expected, receipt);
+      if (index < 0) return false;
+      orders[index] = { ...orders[index], status: 'CONFIRMED', payment_status: 'PAID', payment_id: receipt };
+      this.saveRows(workbook, SHEET.orders, orders);
+      return true;
     });
   }
 

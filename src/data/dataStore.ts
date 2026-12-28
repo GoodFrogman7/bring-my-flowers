@@ -23,7 +23,8 @@ export interface DataStore {
   addOrder(order: Order): Promise<void>;
   updateOrderStatus(orderId: string, status: OrderStatus, notes?: string): Promise<void>;
   updateOrderDate(orderId: string, newDate: string): Promise<void>;
-  updateOrderPayment(orderId: string, paymentId: string): Promise<void>;
+  /** Confirm one still-pending link and write the receipt and confirmation together. */
+  confirmOrderPayment(expected: Order, receipt: string): Promise<boolean>;
 
   // Inventory
   getAllInventory(): Promise<InventoryItem[]>;

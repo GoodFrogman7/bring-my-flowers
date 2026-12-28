@@ -1,3 +1,4 @@
+import { reviewLink, serialPayments } from './payment/paymentReview';
 import express from 'express';
 import bodyParser from 'body-parser';
 import crypto from 'crypto';
@@ -213,8 +214,7 @@ export function createServer(components: ServerComponents, port = 3000) {
   }
 
   if (payment) {
-    const findOrder = async (orderId: string) =>
-      (await payment.dataStore.getAllOrders()).find(o => o.order_id === orderId);
+    const serialize = serialPayments();
 
     app.post('/webhook/payment', async (req, res) => {
       try {
@@ -227,57 +227,37 @@ export function createServer(components: ServerComponents, port = 3000) {
           return res.status(400).send('Invalid signature');
         }
 
-        const event = req.body.event;
-        const paymentEntity = req.body.payload?.payment_link?.entity;
-        const orderId = paymentEntity?.notes?.order_id;
-
-        logger.info({ event, order_id: orderId }, 'Payment webhook received');
-
-        if (!paymentEntity || !orderId) {
-          logger.warn({ event }, 'Payment webhook without payment_link entity or order_id note; ignoring');
-          return res.status(200).send('OK');
-        }
-
-        if (event === 'payment_link.paid') {
-          const paymentId = paymentEntity.payments?.[0]?.payment_id;
-          await payment.dataStore.updateOrderPayment(orderId, paymentId || '');
-          await payment.dataStore.updateOrderStatus(orderId, 'CONFIRMED');
-
-          const order = await findOrder(orderId);
-          if (order) {
-            await payment.calendarManager.createDeliveryEvent(order, {
-              scheduled_date: order.date,
-              delivery_boy: order.delivery_boy
+        await serialize(async () => {
+          const decision = reviewLink(await payment.dataStore.getAllOrders(), req.body.event, req.body.payload);
+          if (decision.action === 'review') {
+            logger.warn({ reason: decision.reason }, 'Payment requires owner review');
+            return;
+          }
+          if (decision.action === 'confirm') {
+            const { order, receipt } = decision;
+            const orderId = order.order_id;
+            if (!await payment.dataStore.confirmOrderPayment(order, receipt)) {
+              logger.warn({ orderId }, 'The pending order changed. Review before confirming.');
+              return;
+            }
+            const confirmed = { ...order, status: 'CONFIRMED' as const, payment_status: 'PAID' as const, payment_id: receipt };
+            await payment.calendarManager.createDeliveryEvent(confirmed, {
+              scheduled_date: confirmed.date, delivery_boy: confirmed.delivery_boy
             });
             await payment.whatsappBot.sendMessage(
               order.customer_phone,
-              `✅ Payment received!\n\nOrder ${orderId} confirmed.\nDelivery: ${order.date}\nTotal: ₹${order.amount}\n\nThank you! 🌸`
+              `Payment received! Order ${orderId} confirmed. Delivery: ${order.date}. Total: ₹${order.amount}`
             );
-            logger.info({ order_id: orderId }, 'Order confirmed after payment');
-          }
-        } else if (event === 'payment_link.expired' || event === 'payment_link.cancelled') {
-          // Abandoned link: cancel the order and return its reserved stock.
-          const order = await findOrder(orderId);
-
-          if (order && order.status === 'PENDING_PAYMENT') {
-            await payment.dataStore.updateOrderStatus(
-              orderId,
-              'CANCELED',
-              event === 'payment_link.expired' ? 'Payment link expired' : 'Payment link cancelled'
-            );
-
+          } else if (decision.action === 'cancel') {
+            const { order, reason } = decision;
+            await payment.dataStore.updateOrderStatus(order.order_id, 'CANCELED', 'Payment link ' + reason);
             for (const item of parseItems(order.items, order.quantity)) {
               await payment.dataStore.updateInventory(item.name, item.quantity);
             }
-
-            await payment.whatsappBot.sendMessage(
-              order.customer_phone,
-              `Your payment link for order ${orderId} has expired, so the order was cancelled. Message us anytime to order again! 🌸`
-            );
-
-            logger.info({ order_id: orderId, event }, 'Unpaid order cancelled and stock returned');
+            await payment.whatsappBot.sendMessage(order.customer_phone,
+              `The payment link for order ${order.order_id} was ${reason}. The order has been cancelled.`);
           }
-        }
+        });
 
         res.status(200).send('OK');
       } catch (error) {

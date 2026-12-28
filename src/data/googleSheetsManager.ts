@@ -1,3 +1,4 @@
+import { pendingRow } from '../payment/paymentReview';
 import { google } from 'googleapis';
 import { todayIST } from '../business/dates';
 import logger from '../utils/logger';
@@ -224,17 +225,18 @@ export class GoogleSheetsManager implements DataStore {
     });
   }
 
-  async updateOrderPayment(orderId: string, paymentId: string): Promise<void> {
-    await this.logFailure('Failed to update payment', { orderId }, async () => {
-      const row = await this.findOrderRow(orderId);
-      if (row === null) return;
-
-      await this.writeCells([
-        [`Orders!G${row}`, 'PAID'],
-        [`Orders!H${row}`, paymentId]
-      ]);
-      logger.info({ order_id: orderId, payment_id: paymentId }, 'Payment updated');
-    });
+  async confirmOrderPayment(expected: Order, receipt: string): Promise<boolean> {
+    // One batch for the receipt and status. Sheets does not lock out external editors.
+    const orders = await this.getAllOrders();
+    const index = pendingRow(orders, expected, receipt);
+    if (index < 0) return false;
+    const row = sheetRow(index);
+    await this.writeCells([
+      [`Orders!G${row}`, 'PAID'],
+      [`Orders!H${row}`, receipt],
+      [`Orders!L${row}`, 'CONFIRMED']
+    ]);
+    return true;
   }
 
   // Recurring orders (Recurring_Orders tab, columns A:M)

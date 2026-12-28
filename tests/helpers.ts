@@ -1,3 +1,4 @@
+import { pendingRow } from '../src/payment/paymentReview';
 import { vi } from 'vitest';
 import { todayIST } from '../src/business/dates';
 import { DataStore, RecurringOrderUpdate } from '../src/data/dataStore';
@@ -70,12 +71,11 @@ export class InMemoryDataStore implements DataStore {
     }
   }
 
-  async updateOrderPayment(orderId: string, paymentId: string): Promise<void> {
-    const order = this.orders.find(o => o.order_id === orderId);
-    if (order) {
-      order.payment_id = paymentId;
-      order.payment_status = 'PAID';
-    }
+  async confirmOrderPayment(expected: Order, receipt: string): Promise<boolean> {
+    const index = pendingRow(this.orders, expected, receipt);
+    if (index < 0) return false;
+    Object.assign(this.orders[index], {status: 'CONFIRMED', payment_id: receipt, payment_status: 'PAID'});
+    return true;
   }
 
   async getAllInventory(): Promise<InventoryItem[]> {

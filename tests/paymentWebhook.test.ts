@@ -47,17 +47,13 @@ afterEach(() => {
 });
 
 function paymentEvent(event: string, orderId: string, paymentId?: string) {
-  return JSON.stringify({
-    event,
-    payload: {
-      payment_link: {
-        entity: {
-          notes: { order_id: orderId },
-          ...(paymentId ? { payments: [{ payment_id: paymentId }] } : {})
-        }
-      }
-    }
-  });
+  const status = event.split('.')[1];
+  return JSON.stringify({event, payload: {
+    payment_link: {entity:{id:'plink_local', notes:{order_id:orderId}, amount:50000,
+      amount_paid:status === 'paid' ? 50000 : 0, currency:'INR', status, order_id:'order_local'}},
+    payment: paymentId ? {entity:{id:paymentId,order_id:'order_local',status:'captured',
+       captured:true,currency:'INR',amount:50000,amount_refunded:0}} : undefined
+  }});
 }
 
 function postPayment(body: string, signature: string = razorpaySign(body)) {
@@ -91,7 +87,7 @@ describe('POST /webhook/payment', () => {
   });
 
   it('confirms the order on payment_link.paid', async () => {
-    store.orders.push(order({ order_id: 'ORD-9', status: 'PENDING_PAYMENT', amount: 500 }));
+    store.orders.push(order({ order_id: 'ORD-9', status: 'PENDING_PAYMENT', payment_id: 'plink_local', payment_status: 'PENDING', amount: 500 }));
 
     const res = await postPayment(paymentEvent('payment_link.paid', 'ORD-9', 'pay_123'));
 
@@ -106,7 +102,7 @@ describe('POST /webhook/payment', () => {
 
   it('cancels the order and returns stock on payment_link.expired', async () => {
     store.inventory.push(rose({ quantity: 90 }));
-    store.orders.push(order({ order_id: 'ORD-9', status: 'PENDING_PAYMENT', items: 'Roses', quantity: 10 }));
+    store.orders.push(order({ order_id: 'ORD-9', status: 'PENDING_PAYMENT', payment_id: 'plink_local', payment_status: 'PENDING', items: 'Roses', quantity: 10 }));
 
     const res = await postPayment(paymentEvent('payment_link.expired', 'ORD-9'));
 
@@ -121,7 +117,7 @@ describe('POST /webhook/payment', () => {
     store.inventory.push(rose({ item_name: 'Lilies', quantity: 17 }));
     store.orders.push(order({
       order_id: 'ORD-9',
-      status: 'PENDING_PAYMENT',
+      status: 'PENDING_PAYMENT', payment_id: 'plink_local', payment_status: 'PENDING',
       items: '10 Roses, 3 Lilies',
       quantity: 13
     }));

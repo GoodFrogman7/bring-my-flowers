@@ -98,3 +98,21 @@ describe('recurring orders round-trip', () => {
     expect(all[0].recurring_id).toBe('REC-NEW');
   });
 });
+
+describe('single-write payment confirmation', () => {
+  const pending = order({ status: 'PENDING_PAYMENT', payment_status: 'PENDING', payment_id: 'plink_test' });
+  it('persists one confirmation across two opens and a repeated delivery', async () => {
+    await manager().addOrder(pending);
+    expect(await manager().confirmOrderPayment(pending, 'pay_test')).toBe(true);
+    expect(await manager().confirmOrderPayment(pending, 'pay_test')).toBe(false);
+    expect(await manager().getOrderById(pending.order_id)).toMatchObject({
+      status: 'CONFIRMED', payment_status: 'PAID', payment_id: 'pay_test'
+    });
+  });
+  it('does not mark a changed order paid', async () => {
+    const mgr = manager();
+    await mgr.addOrder({ ...pending, amount: pending.amount + 1 });
+    expect(await mgr.confirmOrderPayment(pending, 'pay_test')).toBe(false);
+    expect(await mgr.getOrderById(pending.order_id)).toMatchObject({status:'PENDING_PAYMENT',payment_id:'plink_test'});
+  });
+});
