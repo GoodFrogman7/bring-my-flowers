@@ -2,6 +2,8 @@
 
 Bring My Flowers has two local workflows. **Owner Studio** helps small service businesses turn a CSV of jobs into a daily work plan. The **flower console** handles subscription updates, one-off orders, exceptions and delivery spreadsheets.
 
+![Owner Studio prioritizing repair jobs with a saved instruction and an owner-supplied date](examples/owner-studio.png)
+
 ## Open Owner Studio
 
 Use Node.js 24 from the project root.
