@@ -144,14 +144,14 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     }));
     const welcome=div('studioLead',
       div('',node('span','tag','Business Studio  /  Local workspace'),
-        node('h1','', 'What’s happening in your business?'),
-        node('p','dim','Find connections, recurring work and exceptions in your tables. Teach a private model how you handle new cases.'),
+        node('h1','', 'What needs doing today?'),
+        node('p','dim','Use your own records to find due repairs, low stock and recurring visits. Review the rules before they create local tasks.'),
         row(button('Discover my data →',()=>lab.start(),'primary'),button('Try the learning demo',()=>lab.demo()))),
       div('sfIllustration',spread(node('span','tag','Example  /  Weekly service'),node('span','small','3 matching weeks')),
-        node('h2','',weekdays[new Date(day+'T12:00Z').getUTCDay()]+' · Asha Bloom'),track,
+        node('h2','',weekdays[new Date(day+'T12:00Z').getUTCDay()]+' · Weekly pickup'),track,
         div('sfProof',bold('Suggest a 9 am visit?'),badge('You decide',true))));
     const spaces=div('stack');
-    page.append(welcome,spaces,spread(heading('Recurring services'),row(button('Connect your files →',()=>show('map')),button('Try a flower shop',()=>sample(0)))),
+    page.append(welcome,spaces,spread(heading('Recurring services'),row(button('Connect your files →',()=>show('map')),button('Try a laundry pickup',()=>sample(2)))),
       small('Or explore fictional schedules · resets on exit'),
       div('sfCards',...examples.map(([type,name,desc],i)=>{
         const b=button('',()=>sample(i),'sfCard');

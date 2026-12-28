@@ -16,7 +16,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="BMF">
-<title>Bring My Flowers — Owner Console</title>
+<title>LocalDaybook — Owner Console</title>
 <style>
   :root {
     --ink: #0f1714;
@@ -350,7 +350,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="topbar-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 3c1.8 2.8 2.2 5.2 1.2 7.1C15.4 9.4 18 9.8 20 12c-2.6.4-4.8-.2-6.4-1.5.6 2.2.2 4.6-1.6 7.5-1.8-2.9-2.2-5.3-1.6-7.5C8.8 11.8 6.6 12.4 4 12c2-2.2 4.6-2.6 6.8-1.9C9.8 8.2 10.2 5.8 12 3z" fill="#f3d9c4"/><circle cx="12" cy="11.5" r="1.6" fill="#c45c6a"/></svg>
     </div>
-    <span class="topbar-title">Bring My Flowers</span>
+    <span class="topbar-title">LocalDaybook</span>
   </div>
   <div class="topbar-pills">
     <span class="pill" id="pill-wa"><span class="dot"></span> WhatsApp</span>
@@ -986,7 +986,7 @@ export const LINK_HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f1714">
-<title>Link WhatsApp — Bring My Flowers</title>
+<title>Link WhatsApp — LocalDaybook</title>
 <style>
   :root { --brand:#0f1714; --accent:#c45c6a; --muted:#7a8f86; --serif:"Instrument Serif", Georgia, serif; --sans:"DM Sans", system-ui, sans-serif; }
   body {
@@ -1059,7 +1059,7 @@ export const LOGIN_HTML = `<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="BMF">
-<title>Sign in — Bring My Flowers</title>
+<title>Sign in — LocalDaybook</title>
 <style>
   :root { --brand:#0f1714; --accent:#c45c6a; --muted:#7a8f86; --serif:"Instrument Serif", Georgia, serif; --sans:"DM Sans", system-ui, sans-serif; }
   body {
@@ -1086,7 +1086,7 @@ export const LOGIN_HTML = `<!DOCTYPE html>
 </head>
 <body>
   <div class="box">
-    <h1>Bring My Flowers</h1>
+    <h1>LocalDaybook</h1>
     <p>Enter the console password to continue.</p>
     <form id="login-form">
       <input type="password" id="password" placeholder="Password" autofocus autocomplete="current-password">

@@ -1,4 +1,4 @@
-DAYLIST  |  Discovery, local learning and Daily Desk
+LOCALDAYBOOK  |  Discovery, local learning and Daily Desk
 
 1. Unzip to a folder on your computer, outside cloud sync.
 2. Open private workspace.cmd on Windows for encrypted storage without

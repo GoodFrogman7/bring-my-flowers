@@ -124,13 +124,13 @@ describe('owner dashboard', () => {
   it('serves the page and the overview numbers', async () => {
     const page = await request('GET', '/');
     expect(page.status).toBe(200);
-    expect(String(page.json)).toContain('Bring My Flowers');
+    expect(String(page.json)).toContain('LocalDaybook');
     expect(String(page.json)).toContain('Pending payments');
     expect(String(page.json)).toContain('status-banner');
 
     const manifest = await request('GET', '/manifest.webmanifest');
     expect(manifest.status).toBe(200);
-    expect(manifest.json.name).toBe('Bring My Flowers');
+    expect(manifest.json.name).toBe('LocalDaybook');
     expect(manifest.json.display).toBe('standalone');
 
     const overview = await request('GET', '/api/overview');

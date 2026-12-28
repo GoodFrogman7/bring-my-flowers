@@ -1,6 +1,6 @@
 export const PREPARE_HTML = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prepare delivery sheet · Bring My Flowers</title>
+<title>Prepare delivery sheet · LocalDaybook</title>
 <style>
 [hidden]{display:none!important}
 body{font:16px/1.5 system-ui,sans-serif;background:#f3f5f0;color:#20352b;margin:0}main{max-width:1100px;margin:auto;padding:24px}a{color:#225b43}h1{font-size:32px;margin-bottom:4px}p{max-width:850px}button,.link{background:#24543e;color:white;border:0;padding:11px 16px;border-radius:7px;cursor:pointer;display:inline-block}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e6e9e1;color:#20352b}input,select,textarea{font:inherit;padding:9px;border:1px solid #9daea1;border-radius:5px;box-sizing:border-box;max-width:100%}textarea{width:100%;min-height:70px}label{display:flex;flex-direction:column;gap:4px;font-size:14px}.toolbar,.fields,.actions{display:flex;gap:14px;flex-wrap:wrap;align-items:end}.fields>*{flex:1;min-width:160px}.card{background:white;padding:20px;margin:16px 0;border:1px solid #d2ddd4;border-radius:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f6f3;padding:12px;font:14px/1.5 system-ui}#notice{padding:12px 0;font-weight:600;white-space:pre-wrap}.error{color:#a22222}.muted{color:#58665d}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #ddd}.tablewrap{overflow:auto}.actions{margin-top:12px}details{margin:12px 0}

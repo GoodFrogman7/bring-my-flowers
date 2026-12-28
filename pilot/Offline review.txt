@@ -1,4 +1,4 @@
-BRING MY FLOWERS    /    OFFLINE REVIEW
+LOCALDAYBOOK    /    OFFLINE REVIEW
 For the owner and the person checking the day's work
 
 Extract the folder. Open Compare-deliveries.html in a recent Chrome or Edge

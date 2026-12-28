@@ -1,7 +1,7 @@
 {
-  "name": "bring-my-flowers-bot",
+  "name": "localdaybook",
   "version": "1.0.0",
-  "description": "Automated WhatsApp chatbot for flower delivery business",
+  "description": "Local work queues, recurring services and spreadsheet checks for independent businesses",
   "main": "dist/index.js",
   "scripts": {
     "studio": "npm run build && node dist/studio/server.js",

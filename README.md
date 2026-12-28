@@ -1,4 +1,19 @@
-# Bring My Flowers
+# LocalDaybook
+
+LocalDaybook turns a small business’s spreadsheets into a daily list of work that the owner controls. Start with the files already on the shop computer. Check which columns represent jobs, dates, stages or quantities. Approve the rule before it creates a task.
+
+| Business | A question the owner can answer | What needs a decision |
+| --- | --- | --- |
+| Repair workshop | Which open tickets are due today? | Missing dates and ambiguous ticket IDs |
+| Shop or stockroom | Which products have reached their reorder point? | Unclear counts and products on hold |
+| Laundry or meal service | Which regular pickups or visits might be due? | Changes, pauses and proposed recurring visits |
+| Florist | Which orders or amounts differ between two delivery sheets? | Gift recipients, changed times and collection instructions |
+
+**Try it with fictional records.** Run `npm ci` with Node 24 and then `npm run demo:dispatch`. Open `release/Daylist/Daylist.html` and choose **Try the learning demo** for a workshop, or **Try a laundry pickup** to review a weekly service. The offline pages run on the device. A business owner reviews the suggested tasks. The pages do not send messages, place orders or take payments.
+
+The project began with a flower shop. Daylist is the local work desk. The optional florist integrations below remain separate from the offline tools. If you use the online payment adapter, see [payment verification and test limits](docs/PAYMENT-REVIEW.md).
+
+## Workspaces and trials
 
 **[Encrypted workspaces and local queues](docs/PRIVATE-WORKSPACES.md)** · Run `npm run demo:dispatch`, extract `release/Daylist-vault.zip` and double-click **Open private workspace.cmd** with Node 24 installed. No external API or model is needed. In **Discover my data**, bring in tables, answer the questions and approve a routine to create local tasks. Anyone unlocking a vault can see its workspaces. Give unrelated owners separate vaults and system accounts.
 

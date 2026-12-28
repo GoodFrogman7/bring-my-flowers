@@ -357,9 +357,9 @@ export function startDashboard(options: DashboardOptions): http.Server {
 
   app.get('/manifest.webmanifest', (_req, res) => {
     res.json({
-      name: 'Bring My Flowers',
-      short_name: 'BMF',
-      description: 'Owner dashboard for Bring My Flowers deliveries and payments',
+      name: 'LocalDaybook',
+      short_name: 'Daybook',
+      description: 'Owner dashboard for LocalDaybook deliveries and payments',
       start_url: '/',
       display: 'standalone',
       background_color: '#eef3f0',
@@ -627,7 +627,7 @@ export function startDashboard(options: DashboardOptions): http.Server {
   server.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code === 'EADDRINUSE') {
       logger.error({ port: options.port }, `Dashboard port ${options.port} is already in use — close the other process and restart`);
-      console.error(`\nPort ${options.port} is busy. Close the other Bring My Flowers window and try again.\n`);
+      console.error(`\nPort ${options.port} is busy. Close the other LocalDaybook window and try again.\n`);
       process.exit(1);
     }
     logger.error({ error }, 'Dashboard server error');

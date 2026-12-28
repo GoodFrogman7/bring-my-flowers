@@ -7,7 +7,7 @@ export const ARCHITECTURE_HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bring My Flowers — Architecture (Business Mode)</title>
+<title>LocalDaybook — Architecture (Business Mode)</title>
 <style>
   :root {
     --bg: #0c1210;
@@ -108,7 +108,7 @@ export const ARCHITECTURE_HTML = `<!DOCTYPE html>
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">Bring My Flowers · Business mode · 2026</div>
+    <div class="eyebrow">LocalDaybook · Business mode · 2026</div>
     <h1>From WhatsApp dependency to a local ops console</h1>
     <p class="sub">What actually ships today for a Gurgaon flower-subscription shop (~50–80 daily deliveries, 16k-row master). The owner can operate even when WhatsApp is unavailable.</p>
   </header>

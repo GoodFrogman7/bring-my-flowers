@@ -320,7 +320,7 @@ async function main() {
   const mode = resolveMode();
 
   try {
-    logger.info({ mode }, 'Starting Bring My Flowers chatbot');
+    logger.info({ mode }, 'Starting LocalDaybook chatbot');
 
     const config = loadConfig();
     ensureDirectories(config);
@@ -518,7 +518,7 @@ async function main() {
     inventoryMonitor?.start();
     logger.info('Schedulers started');
 
-    logger.info({ mode }, 'Bring My Flowers chatbot operational');
+    logger.info({ mode }, 'LocalDaybook chatbot operational');
     const banner = [
       '',
       `Mode: ${mode}`,
