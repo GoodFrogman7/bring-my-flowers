@@ -155,7 +155,7 @@ function extractAddress(text: string): string {
 
   const addressLike = /\b(?:sector|sec[- ]?\d|road|estate|enclave|heights|tower|floor|office|gurugram|gurgaon|phase|palm|wellington|emaar|dlf|near)\b|(?:^|\s)[A-Z]?\d+[/-]\d+/i;
   const candidates = lines.filter(line =>
-    addressLike.test(line) &&
+    (addressLike.test(line) || /^(?:[A-Z]+[- ]?)?\d+[A-Z]?\s+[\w .'-]+\b(?:street|avenue|lane|boulevard|drive)\b/i.test(line)) &&
     !/\b(?:flower|lil(?:y|ies)|rose|carnation|daisy|bouquet|basket|amount|paytm|gpay)\b/i.test(line)
   );
   return candidates.slice(0, 3).join(', ');

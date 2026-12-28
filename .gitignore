@@ -28,3 +28,7 @@ desktop.ini
 *.db-*
 release/
 data/*.lock
+
+# Owner Studio databases and import staging
+*.sqlite
+*.sqlite-*

@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import { useSheetOutput } from './sheetOutput';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as http from 'http';
@@ -131,4 +132,40 @@ describe('owner dashboard', () => {
     expect((await request('POST', '/api/updates', { text: '  ' })).status).toBe(400);
     expect((await request('POST', '/api/updates', { text: 'x'.repeat(12001) })).status).toBe(400);
   });
+});
+
+it('stages a retried update exactly once, even across simultaneous posts', async () => {
+  const body = { requestId: 'manual-123456789', text: 'Please check delivery for Dash Customer' };
+  const results = await Promise.all(Array.from({ length: 12 }, () => request('POST', '/api/updates', body)));
+  expect(results.filter(r => r.status === 201)).toHaveLength(1);
+  expect(new Set(results.map(r => r.json.id)).size).toBe(1);
+  expect((await request('POST', '/api/updates', { ...body, text: 'different' })).status).toBe(409);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM group_messages').get()).toEqual({ n: 1 });
+});
+
+it('rejects malformed or impossible dates on both delivery endpoints', async () => {
+  for (const endpoint of ['sheet', 'deliveries']) {
+    for (const date of ['2026-02-29', 'not-a-date', '2026-13-05', '']) {
+      expect((await request('GET', '/api/' + endpoint + '?date=' + date)).status).toBe(400);
+    }
+  }
+});
+
+it('takes a complete one-off order from the dashboard into the actual next-day spreadsheet', async () => {
+  const text = 'Send tomorrow morning by 10 positively to TestWorkshop +919000000000\nH-9 Test Street\n2 oriental lilies';
+  const created = await request('POST', '/api/updates', { requestId: 'complete-order-1', text });
+  expect(created.status).toBe(201);
+  const run = await request('POST', '/api/updates/apply');
+  expect(run.status).toBe(200);
+  expect(db.prepare('SELECT customer_name,address FROM one_time_orders').all())
+    .toEqual([{ customer_name: 'TestWorkshop', address: 'H-9 Test Street' }]);
+  const sheet = await fetch(base + '/api/sheet?date=2026-07-15');
+  expect(sheet.status).toBe(200);
+  const workbook = XLSX.read(Buffer.from(await sheet.arrayBuffer()), { type: 'buffer' });
+  const values = workbook.SheetNames.map(name => XLSX.utils.sheet_to_csv(workbook.Sheets[name])).join('\n');
+  expect(values).toContain('TestWorkshop');
+  expect(values).toContain('H-9 Test Street');
+  expect(values).toContain('2 oriental lilies');
+  await request('POST', '/api/updates/apply');
+  expect(db.prepare('SELECT COUNT(*) AS n FROM one_time_orders').get()).toEqual({ n: 1 });
 });

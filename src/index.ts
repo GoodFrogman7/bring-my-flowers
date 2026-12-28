@@ -102,14 +102,14 @@ async function startBusinessMode(config: ReturnType<typeof loadConfig>, ollamaCl
   const counts = db.prepare(`
     SELECT (SELECT COUNT(*) FROM customers) AS customers,
            (SELECT COUNT(*) FROM subscriptions WHERE status = 'ACTIVE') AS active`).get() as { customers: number; active: number };
-  if (counts.customers === 0) {
+  const transport = (process.env.BUSINESS_TRANSPORT || 'dashboard').toLowerCase();
+  const dashboardMode = transport === 'dashboard' || transport === 'manual';
+  if (!dashboardMode && counts.customers === 0) {
     logger.error(`Business DB is empty (${dbPath}). Run: npm run import:master <Master.xlsx>`);
     process.exit(1);
   }
   logger.info({ dbPath, ...counts }, '✓ Business datastore ready');
 
-  const transport = (process.env.BUSINESS_TRANSPORT || 'dashboard').toLowerCase();
-  const dashboardMode = transport === 'dashboard' || transport === 'manual';
   const updatesGroupJid = (process.env.UPDATES_GROUP_JID || '').trim() || undefined;
   let bot: MessageSender & { disconnect(): Promise<void> };
   let baileysBotRef: WhatsAppBot | null = null;

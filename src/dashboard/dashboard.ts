@@ -192,6 +192,11 @@ export function startDashboard(options: DashboardOptions): http.Server {
     res.json(buildHealth());
   });
 
+  if (options.manualUpdates) {
+    db.exec('CREATE TABLE IF NOT EXISTS dashboard_receipts (' +
+      'request_id TEXT PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES group_messages(id) ON DELETE CASCADE)');
+  }
+
   app.post('/api/updates', (req, res) => {
     if (!options.manualUpdates) {
       res.status(404).json({ error: 'Manual updates are not enabled.' });
@@ -206,9 +211,29 @@ export function startDashboard(options: DashboardOptions): http.Server {
       res.status(400).json({ error: 'That update is too long. Split it into smaller messages.' });
       return;
     }
+    const key = req.body?.requestId;
+    if (key !== undefined && (typeof key !== 'string' || !/^[a-zA-Z0-9-]{12,80}$/.test(key))) {
+      res.status(400).json({ error: 'Invalid update identifier.' });
+      return;
+    }
+    const manual = options.manualUpdates;
     try {
-      const id = options.manualUpdates.stage(text);
-      res.status(201).json({ staged: true, id });
+      const result = db.transaction(() => {
+        if (key) {
+          const saved = db.prepare('SELECT m.id, m.message_text FROM dashboard_receipts r ' +
+            'JOIN group_messages m ON m.id=r.message_id WHERE r.request_id=?').get(key) as
+            { id: number; message_text: string } | undefined;
+          if (saved) return saved.message_text === text ? { id: saved.id, repeated: true } : null;
+        }
+        const id = manual.stage(text);
+        if (key) db.prepare('INSERT INTO dashboard_receipts VALUES(?,?)').run(key, id);
+        return { id, repeated: false };
+      }).immediate();
+      if (!result) {
+        res.status(409).json({ error: 'This identifier belongs to a different update.' });
+        return;
+      }
+      res.status(result.repeated ? 200 : 201).json({ staged: true, id: result.id });
     } catch (error) {
       logger.error({ error }, 'Manual update staging failed');
       res.status(500).json({ error: 'Could not save the update â€” check the logs.' });
@@ -297,7 +322,12 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.get('/api/deliveries', (req, res) => {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today();
+    const date = req.query.date === undefined ? today() : req.query.date;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+      res.status(400).json({ error: 'Use a real date in YYYY-MM-DD format.' });
+      return;
+    }
     const rows = dueRows(db, date);
     res.json({
       date,
@@ -382,7 +412,12 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.get('/api/sheet', (req, res) => {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : addDays(today(), 1);
+    const date = req.query.date === undefined ? addDays(today(), 1) : req.query.date;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+      res.status(400).json({ error: 'Use a real date in YYYY-MM-DD format.' });
+      return;
+    }
     try {
       const outPath = path.resolve(delSheetDir, `del-sheet-${date}.xlsx`);
       writeDelSheetDetailed(db, date, outPath);
