@@ -40,3 +40,10 @@ output/playwright/
 .playwright-cli/
 docs/YC-*.md
 .pilot/
+
+# Owner Studio databases and import staging
+*.sqlite
+*.sqlite-*
+
+# Offline comparison output
+.bmf-audit/

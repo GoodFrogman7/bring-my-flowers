@@ -154,7 +154,7 @@ function extractAddress(text: string): string {
   }
   return lines
     .filter(line =>
-      ADDRESS_HINT.test(line) &&
+      (ADDRESS_HINT.test(line) || /^(?:[A-Z]+[- ]?)?\d+[A-Z]?\s+[\w .'-]+\b(?:street|avenue|lane|boulevard|drive)\b/i.test(line)) &&
       !/\b(?:flower|lil(?:y|ies)|rose|carnation|daisy|bouquet|basket|amount|paytm|gpay)\b/i.test(line))
     .slice(0, 3)
     .join(', ');

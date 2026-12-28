@@ -23,9 +23,7 @@ import { startDashboard } from '../src/dashboard/dashboard';
 
 const SMOKE = process.argv.includes('--smoke');
 const SOURCE_DB = path.resolve(process.env.SANDBOX_SOURCE_DB ?? './data/business.db');
-// The smoke test gets its own directory so it never fights an open
-// interactive sandbox session over the SQLite file lock.
-const SANDBOX_DIR = path.resolve(process.env.SANDBOX_DIR ?? (SMOKE ? './sandbox/smoke' : './sandbox'));
+const SANDBOX_DIR = path.resolve(process.env.SANDBOX_DIR ?? './sandbox');
 const SANDBOX_DB = path.join(SANDBOX_DIR, 'business-sandbox.db');
 const OUTPUT_DIR = path.join(SANDBOX_DIR, 'output');
 const DASHBOARD_PORT = parseInt(process.env.SANDBOX_DASHBOARD_PORT ?? '8788');
@@ -58,8 +56,11 @@ async function prepareSandbox(): Promise<void> {
     if (fs.existsSync(candidate)) fs.rmSync(candidate);
   }
   const source = new Database(SOURCE_DB, { readonly: true, fileMustExist: true });
-  await source.backup(SANDBOX_DB);
-  source.close();
+  try {
+    await source.backup(SANDBOX_DB);
+  } finally {
+    source.close();
+  }
 }
 
 function printHelp(): void {
@@ -84,14 +85,15 @@ Examples:
 }
 
 async function main(): Promise<void> {
-  await prepareSandbox();
-  const db = openDb(SANDBOX_DB);
+  // A smoke run must work on a fresh checkout, even with a live .env nearby.
+  if (!SMOKE) await prepareSandbox();
+  const db = openDb(SMOKE ? ':memory:' : SANDBOX_DB);
   const sender = new ConsoleSender();
   const config = loadConfig();
-  const ollama = process.env.SANDBOX_USE_OLLAMA === '1'
+  const ollama = !SMOKE && process.env.SANDBOX_USE_OLLAMA === '1'
     ? new OllamaClient(config.ollama.endpoint, config.ollama.model, config.ollama.timeout)
     : undefined;
-  const { description: qaMode, ...ownerQa } = createOwnerQa(config.ollama);
+  const { description: qaMode, ...ownerQa } = createOwnerQa(config.ollama, SMOKE ? { LLM_PROVIDER: 'tools' } : process.env);
   const assistant = new GroupAssistant({
     db,
     sender,
@@ -123,7 +125,7 @@ async function main(): Promise<void> {
     ) {
       throw new Error('Sandbox smoke test failed: incomplete order was not safely quarantined');
     }
-    console.log(`SANDBOX PASS: production copied read-only; incomplete order quarantined; database ${SANDBOX_DB}`);
+    console.log('SANDBOX PASS: incomplete order held for review in memory. No order created.');
     db.close();
     return;
   }
