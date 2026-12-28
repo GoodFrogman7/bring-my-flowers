@@ -582,6 +582,7 @@ async function applySavedUpdates() {
   });
 }
 
+let lastAttempt;
 async function submitManualUpdate(applyNow) {
   const input = el('manual-update-text');
   const text = input.value.trim();
@@ -592,11 +593,16 @@ async function submitManualUpdate(applyNow) {
   }
   const progress = applyNow ? 'Saving and applying update…' : 'Saving update…';
   await runManualTask(progress, 'Could not save the update.', async () => {
+    if (!lastAttempt || lastAttempt.text !== text) {
+      lastAttempt = { text, requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('') };
+    }
     await getJson('/api/updates', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text })
+      body: JSON.stringify(lastAttempt)
     });
+    lastAttempt = null;
     input.value = '';
     if (applyNow) {
       showRunResult(await getJson('/api/updates/apply', { method: 'POST' }), 'Update applied');

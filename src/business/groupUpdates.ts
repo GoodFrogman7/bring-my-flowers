@@ -142,6 +142,8 @@ function extractPaymentStatus(text: string): OneOffPaymentStatus {
 }
 
 const ADDRESS_HINT = /\b(?:sector|sec[- ]?\d|road|estate|enclave|heights|tower|floor|office|gurugram|gurgaon|phase|palm|wellington|emaar|dlf|near)\b|(?:^|\s)[A-Z]?\d+[/-]\d+/i;
+/** "12 Baker Street", "4B Elm Avenue": numbered street addresses without an Indian locality word. */
+const STREET_ADDRESS = /^(?:[A-Z]+[- ]?)?\d+[A-Z]?\s+[\w .'-]+\b(?:street|avenue|lane|boulevard|drive)\b/i;
 
 function extractAddress(text: string): string {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -156,7 +158,7 @@ function extractAddress(text: string): string {
   }
   return lines
     .filter(line =>
-      ADDRESS_HINT.test(line) &&
+      (ADDRESS_HINT.test(line) || STREET_ADDRESS.test(line)) &&
       !/\b(?:flower|lil(?:y|ies)|rose|carnation|daisy|bouquet|basket|amount|paytm|gpay)\b/i.test(line))
     .slice(0, 3)
     .join(', ');

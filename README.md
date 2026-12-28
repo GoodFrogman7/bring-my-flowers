@@ -1,6 +1,38 @@
 # Bring My Flowers
 
-A TypeScript and SQLite workflow for flower subscriptions. Staff can paste an update into a dashboard or send it through WhatsApp. A parser stages changes, routes incomplete orders to review and builds the next delivery spreadsheet. The owner can query orders through read-only tools.
+Bring My Flowers has two local workflows. **Owner Studio** helps small service businesses turn a CSV of jobs into a daily work plan. The **flower console** handles subscription updates, one-off orders, exceptions and delivery spreadsheets.
+
+## Open Owner Studio
+
+Use Node.js 24 from the project root.
+
+```sh
+npm ci
+npm run studio
+```
+
+Open [the local studio](http://127.0.0.1:4317). Windows users can also open `Start Owner Studio.cmd` after installing dependencies. This entry point starts only the studio. It needs no API key, WhatsApp login or cloud account.
+
+### Try a service business
+
+1. Create a workspace named Cedar Workshop. Choose [the repair shop CSV](examples/repair-shop.csv), or select the built-in sample to try flower orders with dates relative to today.
+2. Review the proposed fields. For the repair sample, choose USD, leave Done checked and open **Teach the assistant your next steps**. For Waiting, enter “Confirm parts are in stock before dispatch.” Confirm and save.
+3. Ask **How much does West Café owe?** The two matching jobs have a combined balance of $598.75. Select **What’s next?** to see the earliest job and the owner’s instruction.
+4. Supply the missing date for R-112. The desk marks it as owner-supplied. Reload and check that it persisted. Export the JSON to inspect the original cells, mappings, dates and rules.
+5. Create a second business. It starts empty. Each business keeps the current file and one previous version for undo. A replacement uses a full snapshot, so add corrected dates to the original before importing a changed file.
+
+### What the assistant knows
+
+The desk uses column aliases, owner-defined workflow rules and a bounded question parser. It can prioritize jobs, locate missing data, look up a customer or job, and total recorded balances. It has no language model, arbitrary document reader, background outreach, or authority to send payments. Stage frequencies alone cannot establish workflow order. The owner defines what happens at each stage.
+
+- Import UTF-8, comma-separated CSV with one header row and one row per job. Maximums are 2 MB, 5,000 rows, 60 columns and 2,000 characters per cell. Keep dates in YYYY-MM-DD, and use one currency and nonnegative decimal balances. Choose **Not provided** for uncertain fields.
+- Work deadlines use the computer’s local calendar. A balance records what is still owed. The assistant does not infer revenue, profit or payment deadlines. Duplicate or missing mapped IDs are flagged and excluded from totals.
+- Saved data lives in `~/.bring-my-flowers/studio.sqlite`. Set `BMF_STUDIO_DIR` to choose another folder and `BMF_STUDIO_PORT` to choose a port. Use the printed 127.0.0.1 address. Stop with Ctrl+C. Close the app before copying its database for backup. JSON is for inspection and portability, with no automatic restore.
+- The studio is for a single trusted operator. Workspaces separate records inside one local database. Any person or process able to reach the local server can access all workspaces. There is no per-user login or application-level encryption. Use a private computer, separate devices for unrelated owners and anonymized records for trials.
+
+## Flower console
+
+After `npm run build`, run `npm run start:business` with `BUSINESS_TRANSPORT=dashboard` in a separate, clean environment. The dashboard can start empty. Live transports retain their import requirement. A pasted message is staged, then applied or held for review. In this mode the flower operation uses India time. See the [manual dashboard tests](tests/dashboard.test.ts) for an order that travels through to the actual Excel workbook.
 
 ## Offline check
 

@@ -4,6 +4,7 @@
   "description": "Automated WhatsApp chatbot for flower delivery business",
   "main": "dist/index.js",
   "scripts": {
+    "studio": "npm run build && node dist/studio/server.js",
     "start": "node dist/index.js",
     "start:baileys": "node dist/index.js baileys",
     "start:twilio": "node dist/index.js twilio",

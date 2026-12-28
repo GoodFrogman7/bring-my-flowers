@@ -146,9 +146,14 @@ function sendHtml(html: string): express.RequestHandler {
   };
 }
 
-function dateParam(req: express.Request): string | null {
-  const value = String(req.query.date);
-  return ISO_DATE.test(value) ? value : null;
+/** The ?date= query as a real calendar date, `fallback` when absent, null when malformed or impossible. */
+function requestedDate(req: express.Request, fallback: string): string | null {
+  const value = req.query.date;
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !ISO_DATE.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  // An impossible day (2026-02-29) rolls over to another date; an impossible month is NaN.
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : null;
 }
 
 // Collect is '' when nothing is owed; totals and JSON both treat that as zero.
@@ -247,6 +252,12 @@ export function startDashboard(options: DashboardOptions): http.Server {
     res.json(buildHealth());
   });
 
+  if (options.manualUpdates) {
+    db.exec(`CREATE TABLE IF NOT EXISTS dashboard_receipts (
+      request_id TEXT PRIMARY KEY,
+      message_id INTEGER NOT NULL REFERENCES group_messages(id) ON DELETE CASCADE)`);
+  }
+
   app.post('/api/updates', (req, res) => {
     const manualUpdates = options.manualUpdates;
     if (!manualUpdates) return sendError(res, 404, 'Manual updates are not enabled.');
@@ -255,9 +266,26 @@ export function startDashboard(options: DashboardOptions): http.Server {
     if (text.length > MAX_UPDATE_CHARS) {
       return sendError(res, 400, 'That update is too long. Split it into smaller messages.');
     }
+    const key = req.body?.requestId;
+    if (key !== undefined && (typeof key !== 'string' || !/^[a-zA-Z0-9-]{12,80}$/.test(key))) {
+      return sendError(res, 400, 'Invalid update identifier.');
+    }
     try {
-      const id = manualUpdates.stage(text);
-      res.status(201).json({ staged: true, id });
+      // A retried save carries the same requestId; stage it only once.
+      const result = db.transaction(() => {
+        if (key) {
+          const saved = db.prepare(`
+            SELECT m.id, m.message_text FROM dashboard_receipts r
+            JOIN group_messages m ON m.id = r.message_id WHERE r.request_id = ?
+          `).get(key) as { id: number; message_text: string } | undefined;
+          if (saved) return saved.message_text === text ? { id: saved.id, repeated: true } : null;
+        }
+        const id = manualUpdates.stage(text);
+        if (key) db.prepare(`INSERT INTO dashboard_receipts VALUES (?, ?)`).run(key, id);
+        return { id, repeated: false };
+      }).immediate();
+      if (!result) return sendError(res, 409, 'This identifier belongs to a different update.');
+      res.status(result.repeated ? 200 : 201).json({ staged: true, id: result.id });
     } catch (error) {
       logger.error({ error }, 'Manual update staging failed');
       sendError(res, 500, 'Could not save the update — check the logs.');
@@ -338,7 +366,8 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.get('/api/deliveries', (req, res) => {
-    const date = dateParam(req) ?? today();
+    const date = requestedDate(req, today());
+    if (!date) return sendError(res, 400, 'Use a real date in YYYY-MM-DD format.');
     const rows = dueRows(db, date);
     res.json({
       date,
@@ -416,7 +445,8 @@ export function startDashboard(options: DashboardOptions): http.Server {
   });
 
   app.get('/api/sheet', (req, res) => {
-    const date = dateParam(req) ?? addDays(today(), 1);
+    const date = requestedDate(req, addDays(today(), 1));
+    if (!date) return sendError(res, 400, 'Use a real date in YYYY-MM-DD format.');
     const fileName = `del-sheet-${date}.xlsx`;
     try {
       const outPath = path.resolve(delSheetDir, fileName);
