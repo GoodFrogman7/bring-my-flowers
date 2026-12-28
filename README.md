@@ -1,6 +1,19 @@
-# Bring My Flowers — WhatsApp Chatbot
+# Bring My Flowers
 
-Automated WhatsApp chatbot for a flower delivery business. It classifies customer messages with a local LLM (Ollama), takes orders through a multi-turn conversation, manages inventory, notifies delivery personnel, and sends owners a daily business summary.
+A TypeScript and SQLite workflow for flower subscriptions. Staff can paste an update into a dashboard or send it through WhatsApp. A parser stages changes, routes incomplete orders to review and builds the next delivery spreadsheet. The owner can query orders through read-only tools.
+
+## Offline check
+
+Use Node.js 24 and the committed lockfile. The smoke test creates an in-memory database, submits an order with missing details and checks two things. The order count must stay unchanged and a review item must appear. It needs no business records, WhatsApp login or language model.
+
+```sh
+npm ci
+npm run test:sandbox
+npm run build
+npm test
+```
+
+Follow an update through the [group assistant](src/business/groupAssistant.ts), [parser](src/business/groupUpdates.ts) and [spreadsheet exporter](src/business/delSheet.ts). The [scheduler tests](tests/groupUpdates.test.ts) check where the generated file is sent.
 
 ## Deployment modes
 
@@ -12,7 +25,7 @@ One entry point (`src/index.ts`) runs in one of five modes:
 | `twilio` | Twilio API + webhook | Excel | Confirmed directly | — |
 | `cloud` | WhatsApp Business Cloud API + webhook | Excel | Confirmed directly | Template messages outside the 24-hour service window |
 | `enhanced` | Twilio API + webhook | Google Sheets | Razorpay payment link | Voice calls, Google Calendar, inventory alerts, EN/AR/HI/UR |
-| `business` | Dashboard by default; WhatsApp optional | SQLite | Subscription operation | The real flower-subscription business: pasted/group updates, delivery sheets, payment runs — see [docs/BUSINESS.md](docs/BUSINESS.md) |
+| `business` | Dashboard by default; WhatsApp optional | SQLite | Subscription operation | Subscription workflow with pasted/group updates, delivery sheets, payment runs — see [docs/BUSINESS.md](docs/BUSINESS.md) |
 
 Select the mode with a CLI argument or the `BOT_MODE` environment variable:
 
@@ -25,11 +38,11 @@ npm run start:enhanced     # node dist/index.js enhanced
 
 ## Quick start
 
-For the real flower-subscription operation and owner console:
+To run the subscription dashboard locally, use business mode.
 
 ```bash
 # 1. Install dependencies
-npm install
+npm ci
 
 # 2. Configure the business console
 #    Copy config/business.env.template to .env (dashboard mode needs no WhatsApp setup)
@@ -117,10 +130,9 @@ npm run test:ollama      # live Ollama smoke test
 npm run add:sample       # seed sample Excel data
 ```
 
-### Safe business sandbox
+### Interactive sandbox
 
-`npm run sandbox` copies production into `sandbox/business-sandbox.db` (read-only
-source). Test updates, sheets, and Q&A without touching live data.
+`npm run sandbox` requires a source database and copies it to `sandbox/business-sandbox.db`. The source is read-only. The copy still contains the original records. For a data-free check use `npm run test:sandbox`.
 
 | Command | What it does |
 |---------|----------------|
@@ -131,7 +143,7 @@ source). Test updates, sheets, and Q&A without touching live data.
 | `dashboard` | Open the owner dashboard on port 8788 |
 | `status` | Pending updates, review count |
 
-**Smarter answers** — add to `.env` (customer data is sent to the provider):
+Optional cloud providers receive customer data. Enable one only for data you have permission to share.
 
 ```env
 LLM_PROVIDER=anthropic
@@ -143,20 +155,20 @@ Without an API key, the bot still uses **local read-only tools** (who owes the
 most, how much a customer owes, today's delivery totals) before falling back to
 Ollama.
 
-### Owner Console (Windows app for your uncle)
+### Windows owner console
 
 Sheets live on the **owner console** by default — personal DMs are **off**. In
 dashboard mode, WhatsApp is optional and the nightly job only prepares the
 sheet on disk. If the legacy Baileys transport is enabled, the `.xlsx` can also
 post to the Updates group.
 
-**You:** package a zip for delivery:
+Build the distribution archive.
 
 ```powershell
 npm run make:release
 ```
 
-**Uncle:** unzip → `Setup.bat` → use the Desktop **Bring My Flowers** shortcut. No QR or group ID is needed in the recommended dashboard mode.
+Extract the archive, run `Setup.bat` and open the **Bring My Flowers** desktop shortcut. No QR or group ID is needed in the recommended dashboard mode.
 
 - Dashboard: **http://localhost:8787** (Overview is the daily home)
 - Full handoff: [docs/OWNER-CONSOLE.md](docs/OWNER-CONSOLE.md)

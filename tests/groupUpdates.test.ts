@@ -1,6 +1,5 @@
-import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest';
-import * as os from 'os';
-import * as path from 'path';
+import { useSheetOutput } from './sheetOutput';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import { openDb, BusinessDb } from '../src/business/db';
 import {
@@ -14,7 +13,7 @@ import { dueRows } from '../src/business/delSheet';
 import { GroupUpdatesScheduler, ownerSheetDmEnabled, groupSheetSendEnabled } from '../src/scheduler/groupUpdates';
 import { FakeSender } from './helpers';
 
-const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
+const sheetDir = useSheetOutput();
 const OWNER_DM = '+919717173327';
 
 const TODAY = '2026-07-06'; // Monday
@@ -49,9 +48,6 @@ beforeEach(() => {
   seedCustomers();
 });
 
-afterAll(() => {
-  fs.rmSync(SHEET_DIR, { recursive: true, force: true });
-});
 
 describe('processGroupMessages', () => {
   it('parses a complete multiline order without crossing phone lines', () => {
@@ -272,7 +268,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY
+      db, sender, groupJid: 'g@g.us', delSheetDir: sheetDir(), today: () => TODAY
     });
     const result = await scheduler.runOnce();
 
@@ -287,7 +283,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
+      delSheetDir: sheetDir(), today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
@@ -295,7 +291,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     expect(sender.sent).toHaveLength(0);
     expect(sender.documents.filter(d => d.to === 'g@g.us')).toHaveLength(1);
     expect(sender.documents.filter(d => d.to === OWNER_DM)).toHaveLength(0);
-    expect(fs.existsSync(`${SHEET_DIR}/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
+    expect(fs.existsSync(`${sheetDir()}/del-sheet-${TOMORROW}.xlsx`)).toBe(true);
   });
 
   it('skips the group sheet when GROUP_SHEET_SEND=0', async () => {
@@ -303,7 +299,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
     const sender = new FakeSender();
 
     const scheduler = new GroupUpdatesScheduler({
-      db, sender, groupJid: 'g@g.us', delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
+      db, sender, groupJid: 'g@g.us', delSheetDir: sheetDir(), today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 
@@ -317,7 +313,7 @@ describe('GroupUpdatesScheduler.runOnce', () => {
 
     const scheduler = new GroupUpdatesScheduler({
       db, sender, groupJid: 'g@g.us', ownerDm: [OWNER_DM],
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
+      delSheetDir: sheetDir(), today: () => TODAY, groupPostingPaused: false
     });
     await scheduler.runOnce();
 

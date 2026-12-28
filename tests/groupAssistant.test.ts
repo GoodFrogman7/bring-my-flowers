@@ -1,12 +1,10 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import { useSheetOutput } from './sheetOutput';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { openDb, BusinessDb } from '../src/business/db';
 import { routeGroupMessage, fallbackAnswer, buildBusinessSnapshot, GroupAssistant } from '../src/business/groupAssistant';
 import { FakeSender } from './helpers';
 
-const SHEET_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bmf-sheets-'));
+const sheetDir = useSheetOutput();
 
 const TODAY = '2026-07-06'; // Monday
 const TOMORROW = '2026-07-07';
@@ -32,9 +30,6 @@ beforeEach(() => {
   seed();
 });
 
-afterAll(() => {
-  fs.rmSync(SHEET_DIR, { recursive: true, force: true });
-});
 
 describe('routeGroupMessage', () => {
   it('routes staff shorthand with a phone number to UPDATE (new order)', () => {
@@ -158,7 +153,7 @@ describe('GroupAssistant.handle', () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
       db, sender, groupJid: 'g@g.us',
-      delSheetDir: SHEET_DIR, today: () => TODAY, groupPostingPaused: false
+      delSheetDir: sheetDir(), today: () => TODAY, groupPostingPaused: false
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
@@ -176,7 +171,7 @@ describe('GroupAssistant.handle', () => {
     const sender = new FakeSender();
     const assistant = new GroupAssistant({
       db, sender, groupJid: 'g@g.us',
-      delSheetDir: SHEET_DIR, today: () => TODAY
+      delSheetDir: sheetDir(), today: () => TODAY
     });
 
     await assistant.handle('919999999999', 'Hold Neeraj Rathore is payment not received');
