@@ -33,7 +33,10 @@ const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conve
 const notices = await Promise.all(licenses.map(async name => name+'\n'+await readFile('node_modules/'+name,'utf8')));
 notices.push('tr46 0.0.3 · MIT · Sebastian Mayr\n'+notices[1].slice(notices[1].indexOf('Permission is hereby granted')));
 await writeFile('release/Daylist/NOTICE.txt', notices.join('\n\n'));
-await writeFile('release/Daylist/Open Daylist.cmd', await readFile('pilot/open.cmd'));
+const windowsLauncher=await readFile('pilot/open.cmd','utf8');
+await writeFile('release/Daylist/Open Daylist.cmd',windowsLauncher);
+await writeFile('release/Daylist/Open private workspace.cmd',
+  windowsLauncher.replace(' --open',' --tools-only --open').replace('local assistant','encrypted workspace'));
 await writeFile('release/Daylist/Start here.txt', await readFile('pilot/Start here.txt'));
 // Explicit allowlist keeps the owner's drafts, logs, reports and databases out.
 const reviewKit = {'Start here.txt':await readFile('pilot/Offline review.txt')};
@@ -41,4 +44,9 @@ for (const name of ['Daylist.html','Compare-deliveries.html','NOTICE.txt']) {
   reviewKit[name]=await readFile('release/Daylist/'+name);
 }
 await writeFile('release/Offline-pilot.zip',zipSync(reviewKit));
-console.log('Ready: release/Daylist/Open Daylist.cmd (local AI) or Daylist.html (offline tools).');
+const savedKit={};
+for(const name of ['Daylist.html','Compare-deliveries.html','daylist.cjs','Open Daylist.cmd','Open private workspace.cmd','Start here.txt','NOTICE.txt']){
+  savedKit[name]=await readFile('release/Daylist/'+name);
+}
+await writeFile('release/Daylist-vault.zip',zipSync(savedKit));
+console.log('Ready: release/Daylist-vault.zip (encrypted workspaces) or Offline-pilot.zip (in memory).');

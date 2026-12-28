@@ -1,12 +1,14 @@
 # Bring My Flowers
 
+**[Encrypted workspaces and local queues](docs/PRIVATE-WORKSPACES.md)** · Run `npm run demo:dispatch`, extract `release/Daylist-vault.zip` and double-click **Open private workspace.cmd** with Node 24 installed. No external API or model is needed. In **Discover my data**, bring in tables, answer the questions and approve a routine to create local tasks. Anyone unlocking a vault can see its workspaces. Give unrelated owners separate vaults and system accounts.
+
 **[Private florist trial](docs/SHADOW-CHECK.md)** · Build with `npm run check:pilot`. On a prepared Windows computer open `Create review draft.cmd` to make a one-day draft from a fresh copy of the Master. Open `release/Daylist/Compare-deliveries.html` to compare two lists offline. Keep the shop in charge of delivery and payments.
 
 **Test safely:** `npm run sandbox:pilot` runs all regression tests and a separate synthetic 10-day rehearsal with 950 fictional subscriber records. Append `-- --model` to also test an installed local model. [What the simulation measures and misses](docs/DAYLIST.md#synthetic-rehearsal). This is distinct from `npm run sandbox`, which reads a production database to make a copy.
 
 **Start here: [Discovery & local learning](docs/LOCAL-DISCOVERY.md)** explores business tables, fits an on-device classifier from reviewed labels, and flags new matches for a person. Try the repair workshop. [Business Studio](docs/BUSINESS-STUDIO.md) also handles recurring service schedules and [Daily Desk](docs/DAYLIST.md) handles dispatch. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for local SQLite storage and optional Ollama. Developers with dependencies installed: `npm run daylist`.
 
-Use **New workday → Import spreadsheet** to match a one-day Excel, CSV or TSV route. The launcher (Node 24 or 22.13+) also offers **Save to this PC**, separate workspaces and owner-approved review instructions. The local database is unencrypted; protect the OS account. See [the setup and limitations](docs/DAYLIST.md).
+Use **New workday → Import spreadsheet** to match a one-day Excel, CSV or TSV route. The launcher (Node 24 or 22.13+) also offers **Save to this PC**, separate workspaces and owner-approved review instructions. Saved workspaces use a passphrase-protected vault. Source files, legacy databases and downloads remain readable. See [the setup and limitations](docs/DAYLIST.md).
 
 **Operations** connects Daylist to a read-only export from the separate owner console. Compare subscription balances, renewal checks and planned visits without connecting a messaging account. Start with the [handoff instructions](docs/DAYLIST.md#connect-the-owner-console). Do **not** run legacy network adapters for a local-only pilot.
 
@@ -43,8 +45,8 @@ The desk uses column aliases, owner-defined workflow rules and a bounded questio
 
 - Import UTF-8, comma-separated CSV with one header row and one row per job. Maximums are 2 MB, 5,000 rows, 60 columns and 2,000 characters per cell. Keep dates in YYYY-MM-DD, and use one currency and nonnegative decimal balances. Choose **Not provided** for uncertain fields.
 - Work deadlines use the computer’s local calendar. A balance records what is still owed. The assistant does not infer revenue, profit or payment deadlines. Duplicate or missing mapped IDs are flagged and excluded from totals.
-- Saved data lives in `~/.bring-my-flowers/studio.sqlite`. Set `BMF_STUDIO_DIR` to choose another folder and `BMF_STUDIO_PORT` to choose a port. Use the printed 127.0.0.1 address. Stop with Ctrl+C. Close the app before copying its database for backup. JSON is for inspection and portability, with no automatic restore.
-- The studio is for a single trusted operator. Workspaces separate records inside one local database. Any person or process able to reach the local server can access all workspaces. There is no per-user login or application-level encryption. Use a private computer, separate devices for unrelated owners and anonymized records for trials.
+- Saved data lives in `~/.bring-my-flowers/studio-CODE.vault`. The main vault offers a verified copy from an older `studio.sqlite`. Set `BMF_STUDIO_DIR` to choose another folder and `BMF_STUDIO_PORT` to choose a port. Use the printed 127.0.0.1 address. Stop with Ctrl+C. Close the app before copying its database for backup. JSON is for inspection and portability, with no automatic restore.
+- Use one vault per owner. The studio requires its own unlock. Lock it before leaving your desk. Anyone with the passphrase can open every workspace inside. Use fictional records for trials. The separate legacy bot and business dashboard use different storage.
 
 ## Try the local owner assistant
 

@@ -30,4 +30,4 @@ footer{margin-top:25px}.space{margin-top:20px}#error:not(:empty){background:#fff
 <body><header><div><div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40"><path d="M19 38V23C6 22 5 8 5 8s7 0 11 4c-1-5 4-11 4-11s5 6 4 11c4-4 11-4 11-4s-1 14-14 15v8c3-6 10-7 15-7-1 7-8 11-15 11v3zM17 35C8 34 4 30 3 23c8 1 13 4 14 12z"/></svg>Bring My Flowers</div>
 <span class="pill">● &nbsp; On this device</span><div id="businesses" class="actions"></div></div></header>
 <main><div id="error" role="alert"></div><div id="busy" role="status"></div><div id="desk">Opening your local workspace…</div></main>
-<input type="file" accept=".csv,text/csv" id="file" hidden><script src="/studio.js"></script></body></html>`;
+<input type="file" accept=".csv,text/csv" id="file" hidden><script src="/unlock.js"></script><script src="/studio.js"></script></body></html>`;

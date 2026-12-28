@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {mkdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {Vault} from '../src/local/vault';
 import {readSnapshot, Snapshot, validDate,reviewSignals} from '../src/business/daySnapshot';
 import {fit,Example} from '../src/business/fitLocal';
 import {checkLayout,Layout} from '../src/business/dayImport';
@@ -8,12 +7,14 @@ import {validateRules} from '../src/business/dayRules';
 import {Operations,validateOperations} from '../src/business/dayOperations';
 import {decide,refresh,Memory,Review} from '../src/business/studio';
 import type {Dataset} from '../src/business/studioImport';
-import {Archive,Grid,Lesson,Task,appendRecords,newArchive,startTraining,correct,toggleWatch,Watch} from '../src/business/discovery';
+import {Action,operate} from '../src/business/workQueue';
+import {resetModel,Archive,Grid,Lesson,Task,appendRecords,newArchive,startTraining,correct,toggleWatch,Watch} from '../src/business/discovery';
 
 // Keep the portable launcher free of native modules and compatible with older
 // Node installs for which the browser tools and manual downloads still work.
 type Sql = string|number|null;
 interface Store {
+  close(): void;
   exec(sql:string):void;
   prepare(sql:string):{
     all(...args:Sql[]):Record<string,Sql>[];
@@ -21,10 +22,10 @@ interface Store {
     run(...args:Sql[]):unknown;
   };
 }
-const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string)=>Store}|undefined;
+const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string,options?:{readOnly:boolean})=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
 type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'|'lab'|'reviewModel'; id:string|null; date:string; version:number;
-  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch';tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
+  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch'|'operate';actionData:Action;tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
   data:Dataset; review:Review;
   operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
@@ -33,9 +34,8 @@ const bad={status:400,data:{error:'Invalid workspace or day. Check your inputs.'
 const conflict={status:409,data:{error:'This workspace changed or the date already exists. Export a private copy, then reopen the saved day.'}};
 const unavailable={status:503,data:{error:'Could not access local storage. Export a private copy before closing Daylist.'}};
 
-function connect(folder:string) {
-  mkdirSync(folder,{recursive:true,mode:0o700});
-  const db=new sqlite!.DatabaseSync(join(folder,'workspaces.db'));
+function connect() {
+  const db=new sqlite!.DatabaseSync(':memory:');
   db.exec('PRAGMA busy_timeout=2000; PRAGMA foreign_keys=ON;'+
     'CREATE TABLE IF NOT EXISTS business (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT UNIQUE NOT NULL, version INTEGER NOT NULL, layout TEXT);'+
     'CREATE TABLE IF NOT EXISTS playbook (business_id TEXT PRIMARY KEY REFERENCES business(id), notes TEXT NOT NULL, approved TEXT NOT NULL);'+
@@ -48,10 +48,15 @@ function connect(folder:string) {
 }
 
 export function workspaceStore(folder:string) {
-  let db:Store;
-  return (req:Request)=>{
+  const vault=new Vault<Store>({
+    app:'daylist',directory:folder,legacy:'workspaces.db',
+    tables:['business','playbook','operations','studio','discovery','review_examples','workday'],
+    fresh:connect,readonly:path=>new sqlite!.DatabaseSync(path,{readOnly:true})
+  });
+  function workspace(req:Request,token:unknown) {
+    const db=vault.access(token);
+    if (!db) return {status:401,data:{error:'Vault locked. Reopen it to access saved records.'}};
     try {
-      db ??= connect(folder);
       if (req?.action==='list') {
         const entries=db.prepare('SELECT id,name,version,layout,EXISTS(SELECT 1 FROM studio WHERE business_id=business.id) AS studio,EXISTS(SELECT 1 FROM discovery WHERE business_id=business.id) AS lab FROM business ORDER BY name_key').all();
         const days=db.prepare('SELECT date FROM workday WHERE business_id=? ORDER BY date DESC');
@@ -98,7 +103,8 @@ export function workspaceStore(folder:string) {
                 else if(req.op==='correct'&&archive)archive=correct(archive,req.lesson);
                 else if(req.op==='watch'&&archive)archive=toggleWatch(archive,req.watch);
                 else if(req.op==='append'&&archive&&req.tables.length===1)archive=appendRecords(archive,req.index,req.tables[0]);
-                else if(req.op==='reset'&&archive?.task)archive=newArchive(archive.tables);
+                else if(req.op==='operate'&&archive)archive=operate(archive,req.actionData);
+                else if(req.op==='reset'&&archive?.task)archive=resetModel(archive);
                 else return bad;
               }catch(e){return {status:400,data:{error:e instanceof TypeError?bad.data.error:(e as Error).message}};}
               db.prepare('INSERT INTO discovery VALUES(?,?) ON CONFLICT(business_id) DO UPDATE SET body=excluded.body')
@@ -106,6 +112,7 @@ export function workspaceStore(folder:string) {
               db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(id);
             }
             db.exec('COMMIT');committed=true;
+            if(write) vault.save(db);
             return {status:200,data:{id,name:req.name,version:req.version+Number(write),archive}};
           }
           let memory:Memory|null=row.body?JSON.parse(String(row.body)):null;
@@ -121,6 +128,7 @@ export function workspaceStore(folder:string) {
           }
           db.exec('COMMIT');
           committed=true;
+          if(write) vault.save(db);
           return {status:200,data:{id,version:req.version+Number(write),name:req.name,memory,
             layout:row.layout&&checkLayout(JSON.parse(String(row.layout)))}};
         }finally{if(!committed)db.exec('ROLLBACK');}
@@ -164,6 +172,7 @@ export function workspaceStore(folder:string) {
             db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(req.id);
             db.exec('COMMIT');
             committed=true;
+            vault.save(db);
             return {status:200,data:{version:req.version+1}};
           }
           let notes;
@@ -174,6 +183,7 @@ export function workspaceStore(folder:string) {
           db.prepare('UPDATE business SET version=version+1 WHERE id=?').run(req.id);
           db.exec('COMMIT');
           committed=true;
+          vault.save(db);
           return {status:200,data:{notes,approved,version:req.version+1}};
         } finally { if(!committed) db.exec('ROLLBACK'); }
       }
@@ -213,8 +223,10 @@ export function workspaceStore(folder:string) {
           .run(layout ? JSON.stringify(layout) : null,id);
         db.exec('COMMIT');
         committed=true;
+        vault.save(db);
         return {status:200,data:{id,version:req.version+1}};
       } finally { if (!committed) db.exec('ROLLBACK'); }
     } catch { return unavailable; }
-  };
+  }
+  return {vault,workspace};
 }

@@ -10,7 +10,7 @@ With dependencies installed, run `npm run check:pilot`. For an additional synthe
 - Open `release/Daylist/Daylist.html` for structured spreadsheet discovery, recurring services and a daily desk. Test each business's column mapping and rules before using its records.
 - `release/Offline-pilot.zip` contains both pages, owner instructions and license notices. It contains no draft generator, database, customer file, sample from a real shop, model, session or private report. Extract the files before use.
 
-The pages work in memory without a server. Open trusted spreadsheets in a recent desktop browser. Restrict access to the computer, avoid synced locations and protect exports. The optional saved local workspace is unencrypted. A workspace switch is not an access control between unrelated companies. Leave messaging, payment and cloud integrations off for this trial.
+The pages work in memory without a server. Open trusted spreadsheets in a recent desktop browser. Restrict access to the computer, avoid synced locations and protect exports. The separate [saved workspace package](PRIVATE-WORKSPACES.md) uses encrypted vaults. Use a different vault for each owner. Original files and exports still require protection. Leave messaging, payment and cloud integrations off for this trial.
 
 ## Prepare a single day
 

@@ -1,10 +1,35 @@
 DAYLIST  |  Discovery, local learning and Daily Desk
 
 1. Unzip to a folder on your computer, outside cloud sync.
-2. Double-click Open Daylist.cmd on Windows. Keep the terminal open. Press
-   Ctrl+C there to stop the local model service when finished.
+2. Open private workspace.cmd on Windows for encrypted storage without
+   a language model. Open Daylist.cmd also tries an installed local model.
+   Keep the terminal open. Press Ctrl+C there to stop the service.
    Use Node 24 (or 22.13+) for saved workspaces. No AI model required.
    Daylist.html by itself has import and review tools, but no workspaces.
+
+Protect your records
+- Choose a short, non-identifying vault code. This code appears in the
+  filename. Pick a long unique passphrase of at least 12 characters.
+  There is no reset. Save it in your own password manager.
+- Use one vault and a separate computer account per owner. A person who
+  unlocks the vault can open every business in it. Use Lock vault before
+  leaving. Save edits first. Idle sessions lock after 30 minutes.
+- If you have an older database, close every old launcher. The main code
+  offers Create encrypted copy. Verify it after reopening. The old file,
+  spreadsheets, downloads and exports remain readable. Protect them.
+- Back up your daylist-CODE.vault from the .daylist folder in your home
+  directory with the launcher closed. Preserve the exact filename.
+  Never replace a newer file. Test recovery on a separate account.
+
+Build a queue
+- Choose Discover my data. Select a table, check the fields and analyze.
+- Open Work queue. Review the source, ID and trigger. For example, a stock
+  list can have columns SKU, Stock, Reorder point and Status. Choose the
+  active stage, give the queue a name, preview the rows and approve.
+- The queue refreshes on import and when reopened. Review missing fields
+  against the source. Mark done only records progress in your local queue.
+  No customer message, purchase, payment or dispatch takes place.
+- The launcher does not run scheduled jobs after it closes.
 
 See a model learn · no customer files, Ollama or sign-in required
 - Choose Try the learning demo. Inspect the ticket history and the
@@ -28,7 +53,7 @@ Discover my data · for tables without a delivery template
 - Add records appends rows with identical column headers, in order.
   Do not re-import older records. Leave unknown categories blank.
 - All files and learned weights stay local. Saved workspaces include
-  selected records and labels, unencrypted on this Windows account.
+  selected records and labels inside your encrypted vault.
   The model learns statistical associations, not policy or authority.
 
 Recurring-service trial · no customer files or sign-in
@@ -53,7 +78,7 @@ Your business · Connect your files
 - Dates are YYYY-MM-DD or DD/MM/YYYY. Each scheduled row represents
   one ID on one date. A wide monthly grid needs a values-only export
   with one row per visit. Use the same IDs everywhere, including zeros.
-- Saved records are unencrypted in your Windows account. Refresh files
+- Saved records stay in the encrypted vault. Refresh files
   replaces the source tables, not saved days. Include your history again.
   Suggestions are based on schedules, never proof of delivery or payment.
 
@@ -99,8 +124,8 @@ Returning tomorrow
   field and save again to remove a rule. A decision is not a standing rule.
 - Export day downloads a PRIVATE file containing the route, updates and
   decisions, not business rules. Open file resumes a separate copy.
-- Both the workspace and exports are unencrypted. Anyone using this account
-  can access them. Keep them outside cloud sync. Only the counts summary
+- Exports are unencrypted and can be read outside the vault.
+  Keep them outside cloud sync. Only the counts summary
   excludes names and messages. Printouts are private.
 
 Owner records (optional, for shops with the separate owner console)

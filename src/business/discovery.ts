@@ -1,4 +1,5 @@
 /** Generic, local-only discovery. No sector, workbook name or required business roles. */
+import type {Routine,Entry} from './workQueue';
 import {fit,classifier,Predictor,Example} from './fitLocal';
 import {words} from './dayLanguage';
 import {validDate} from './daySnapshot';
@@ -217,7 +218,7 @@ export function inspectTables(tables:Grid[],today:string){
 export type Task={table:number;target:number;inputs:number[]};
 export type Change={row:number;label:string;at:string};
 export type Watch={signal:string;label:string};
-export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[]};
+export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[];routines?:Routine[];journal?:Entry[]};
 export type Lesson={row:number;label:string};
 export function candidate(p:Profile){
   return !privateName(p.name)&&p.shape==='category'&&p.unique>=2&&p.unique<=40;
@@ -240,6 +241,9 @@ export function suggestTask(ps:Profile[][]):Task|null{
       Number(p.filled>=6)*2+Math.min(1,p.filled/100);
   };
   return options.sort((a,b)=>priority(b)-priority(a))[0]??null;
+}
+export function resetModel(a:Archive):Archive{
+  return {...newArchive(a.tables),routines:a.routines,journal:a.journal};
 }
 export function newArchive(raw:Grid[]):Archive{
   return {tables:validateGrids(raw),task:null,changes:[],model:null};

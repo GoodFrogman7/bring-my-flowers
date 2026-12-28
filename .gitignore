@@ -44,6 +44,8 @@ docs/YC-*.md
 # Owner Studio databases and import staging
 *.sqlite
 *.sqlite-*
+*.vault
+*.vault.*
 
 # Offline comparison output
 .bmf-audit/

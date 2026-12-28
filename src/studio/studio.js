@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  const vault=window.openLocalVault('Owner Studio');
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const button = (action, title, style = '') => `<button type="button" data-action="${action}" class="${style}">${escape(title)}</button>`;
@@ -11,8 +12,9 @@
   const json = body => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
   async function request(url, options = {}) {
     const response = await fetch(url, { ...options, headers: {
-      'x-studio': 'local', 'x-version': String(state?.version ?? 0), ...options.headers
+      'x-bmf-session': await vault.unlock(), 'x-studio': 'local', 'x-version': String(state?.version ?? 0), ...options.headers
     } });
+    if (response.status===401) vault.expired();
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Check your file and try again.');
     return result;
@@ -39,7 +41,7 @@
       <p>Turn your order book into a daily plan. Check what’s late, who owes a balance and which details are missing. Your files stay on this computer.</p>
       <form id="create" class="actions"><input aria-label="Business name" name="name" required maxlength="80" placeholder="Your business name">
       <button class="primary">Create workspace</button>${state ? button('cancel', 'Cancel') : ''}</form>
-      <small>One workspace per business. Anyone who can reach this local server can open them. A sample is available after setup.</small></section>`;
+      <small>Anyone who unlocks this vault can open its workspaces. Use separate vaults for different owners. A sample is available after setup.</small></section>`;
   }
   async function load(id) {
     const spaces = await request('/api/spaces');
@@ -51,8 +53,8 @@
     draw();
   }
   function furniture() {
-    return `<footer class="line"><small>Local SQLite · One computer account · No messages or payments sent</small><div class="actions">
-      ${state.file ? `<a class="btn" href="${path()}/export" download>Export JSON</a>` : ''}
+    return `<footer class="line"><small>Encrypted local vault · Lock after use · No messages or payments sent</small><div class="actions">
+      ${state.file ? button('export','Export JSON') : ''}
       ${state.undo ? button('undo','Restore previous version') : ''}${button('delete', 'Delete workspace','flat danger')}</div></footer>`;
   }
   function draw() {
@@ -180,6 +182,16 @@
         case 'new': return welcome();
         case 'demo': return preview(null);
         case 'cancel': return draw();
+        case 'export': {
+          if (!confirm('Save an unencrypted copy of the records? Choose a private folder outside cloud sync.')) return;
+          const value=await request(path()+'/export');
+          const a=document.createElement('a');
+          a.href=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'}));
+          a.download='business-records.json';
+          a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+          return;
+        }
         case 'rules': draft = state.file; file = null; demo = false; return setup();
         case 'save': return save();
         case 'query': return ask(action.query);

@@ -1,6 +1,6 @@
 # Daylist · Discovery and local learning
 
-**Use Discover my data for unfamiliar business tables.** The [service workflow](BUSINESS-STUDIO.md) is still available for recurring visits. The launcher stores workspaces locally with Node 24 or 22.13+. Daylist.html works in memory. Neither the classifier nor the business map requires Ollama.
+**Use Discover my data for unfamiliar business tables.** Open **Work queue** to map and approve a local routine without training. Routine history survives a model reset. The [service workflow](BUSINESS-STUDIO.md) is still available for recurring visits. The launcher stores workspaces locally with Node 24 or 22.13+. Daylist.html works in memory. Neither the classifier nor the business map requires Ollama.
 
 ## Prove it to yourself
 
@@ -35,7 +35,7 @@ unlabeled records + weights → suggestion or abstention → human review
 
 ## Storage, recovery and tests
 
-SQLite stores one discovery snapshot, corrections and fitted weights per workspace in the unencrypted .daylist/workspaces.db file under the OS user directory. Use separate OS accounts. Local-only is not access control. Imported records and model features can contain confidential terms. Never share the database. A source change is a new revision; stale writes fail. Back up the complete folder with all launchers stopped. Restore original removes that row's current override, not its review history. Reset model removes the task, watches and manual labels on confirmation, not the imported rows. Close without saving to discard a temporary demo.
+The launcher stores discovery snapshots, corrections, approved work queues and fitted weights inside an [encrypted vault](PRIVATE-WORKSPACES.md). Use separate OS accounts and vaults for different owners. Imported records and model features can contain confidential terms. Never share the database. A source change is a new revision; stale writes fail. Back up the complete folder with all launchers stopped. Restore original removes that row's current override, not its review history. Reset model removes the task, watches and manual labels on confirmation, not the imported rows. Close without saving to discard a temporary demo.
 
 The local workspace API uses action lab and operations read, create, train, correct, watch, append and reset. Writes require confirmation, matching business identity and version. The server recomputes models from saved rows, never supplied weights. No cross-business pooling. Browser-only sessions use the same pure functions. Full refits and JSON snapshots favor reproducibility and offline simplicity over large workloads. Limits: 12 tables, 64 selected columns per table, 10,000 rows, 150,000 cells, 2.6 million serialized input characters and 5,000 correction events. Revisit worker isolation, temporal validation, storage and multiuser access before scaling up.
 

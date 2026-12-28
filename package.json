@@ -37,6 +37,7 @@
     "evidence:whatsapp": "ts-node scripts/validate-whatsapp-evidence.ts",
     "sandbox": "ts-node scripts/business-sandbox.ts",
     "sandbox:pilot": "node scripts/rehearse.mjs",
+    "test:vault": "node -r ./scripts/rehearsal-network.cjs -r ts-node/register/transpile-only scripts/stress-owner.ts",
     "test:accuracy": "node -r ./scripts/rehearsal-network.cjs -r ts-node/register scripts/accuracy.ts",
     "test:learning": "node -r ./scripts/rehearsal-network.cjs -r ts-node/register scripts/prove-learning.ts",
     "test:sandbox": "ts-node scripts/business-sandbox.ts --smoke",

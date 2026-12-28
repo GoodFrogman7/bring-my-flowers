@@ -1,3 +1,4 @@
+import '../src/local/unlock';
 import { dispatchCheck, parseStops, reviewCounts } from '../src/business/dispatchCheck';
 import { todayIST, addDays } from '../src/business/dates';
 import { askDay, followUp, priority } from '../src/business/dayAgent';
@@ -57,6 +58,7 @@ function learnedHint(){
 }
 const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 const storage=canPlan && document.documentElement.dataset.storage==='on';
+const vault=storage ? window.openLocalVault('Daylist') : null;
 let active=null, draftShop=null, draftLayout=null, dirty=false;
 const stats = () => reviewCounts(result, decisions, sample);
 const tag = kind => 'badge ' + (kind === 'Hold / skip' || kind === 'Payment' ? 'flag' : 'neutral');
@@ -109,6 +111,7 @@ function markChanged(value=true){
   $('persist').hidden=!storage || sample;
   $('persist').disabled=!dirty;
 }
+window.addEventListener('bmf-lock',()=>{dirty=false;});
 window.addEventListener('beforeunload',e=>{
   if(dirty && !sample){ e.preventDefault(); e.returnValue=true; }
 });
@@ -352,9 +355,10 @@ const snapshot=()=>({format:'daylist-1',sample,input,decisions:records()});
 let loading=0;
 async function workspace(payload) {
   if(!storage) throw Error('Launch with Open Daylist.cmd to use workspaces.');
-  const res=await fetch('/workspace',{method:'POST',headers:{'Content-Type':'application/json'},
+  const res=await fetch('/workspace',{method:'POST',headers:{'Content-Type':'application/json','X-BMF-Session':await vault.unlock()},
     body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)})
     .catch(()=>{throw Error('Cannot reach Daylist. Export your day before restarting the launcher.');});
+  if(res.status===401) vault.expired();
   const response=await res.json();
   if(!res.ok) throw Error(response.error || 'Could not access the workspace. Export a private copy first.');
   return response;
@@ -369,7 +373,7 @@ $('persist').onclick=async()=>{
   if(sample || !dirty || !storage) return;
   const {id=null,version=0,update=false,pending=null}=active ?? {};
   if(!confirm((update?'Update ':'Save ')+input.shop+' · '+input.date+' on this PC?\n\n'+
-    'Stores your route, notes'+(pending?', column choices':'')+' and decisions unencrypted in .daylist. Saved decisions help train private suggestions for later days. Anyone using this account can read them.')) return;
+    'Stores your route, notes'+(pending?', column choices':'')+' and decisions in this encrypted vault. Saved decisions help train suggestions for later days. Anyone with the unlocked vault can read them.')) return;
   $('saving').showModal();
   try{
     const saved=await workspace({action:'save',id,version,update,layout:pending,day:snapshot()});
@@ -793,8 +797,9 @@ const operations=operationsPanel({
   }
 });
 begin({...example},true);
-startStudio({workspace,storage,canPlan,desk:()=>active,canReplace:replaceDay,
+const openStudio=()=>startStudio({workspace,storage,canPlan,desk:()=>active,canReplace:replaceDay,
   open:(data,fake,space,source)=>begin(data,fake,[],space,!fake,source)});
+if(vault) vault.unlock().then(openStudio); else openStudio();
 if(canPlan) {
   modelStatus();
   setTimeout(modelStatus,3000);

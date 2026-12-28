@@ -467,7 +467,7 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
         fake=false;sheets=[];extra='';show('overview');
       },'primary');
       controls.append(box(heading('2 · Confirm the mappings'),small(storage?
-        'Selected fields, source labels, row numbers and later decisions are saved unencrypted in your local workspace. Anyone using this computer account can read them.':
+        'Selected fields, source labels, row numbers and later decisions are saved in this encrypted vault. Lock it before leaving the computer.':
         'Temporary review. Reloading the page will discard this business.'),
         shop?.memory?div('sfError','Full refresh: replace the previous tables, including history. Existing workdays stay separate. Changed customers need new approvals.'):null,
         node('label','',approved,'All tables belong to this business. I checked the dates, columns and money fields.'),commit));

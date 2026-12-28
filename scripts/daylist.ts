@@ -64,7 +64,7 @@ async function startModel() {
 async function main() {
   const testDir=(process.argv.includes('--tools-only')||process.argv.includes('--test-local-model'))&&process.env.DAYLIST_TEST_DIR;
   if(process.argv.includes('--test-local-model')&&!testDir)throw Error('A separate test directory is required.');
-  const workspace=workspaceStore(testDir || join(homedir(),'.daylist'));
+  const {workspace,vault}=workspaceStore(testDir || join(homedir(),'.daylist'));
   const html=readFileSync(join(__dirname,'Daylist.html'),'utf8')
     .replace('data-storage="off"',supportsWorkspaces ? 'data-storage="on"' : 'data-storage="off"')
     .replace("connect-src 'none'","connect-src 'self'").replace('data-local="off"','data-local="on"');
@@ -83,18 +83,19 @@ async function main() {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
     }
     if(req.method==='GET' && req.url==='/status') return end(200,{model:model?.model??null});
-    if(req.method!=='POST' || !['/plan','/triage','/workspace','/suggest'].includes(req.url??'')) return end(404);
+    if(req.method!=='POST' || !['/plan','/triage','/workspace','/suggest','/vault'].includes(req.url??'')) return end(404);
     if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') return end(403);
-    if(req.url==='/workspace') {
+    if(req.url==='/workspace'||req.url==='/vault') {
       if(!supportsWorkspaces) return end(503);
       try {
         let raw='';
         req.setEncoding('utf8');
         for await (const chunk of req) {
           raw+=chunk;
-          if (raw.length>4000000) return end(413);
+          if (raw.length>(req.url==='/vault'?4096:4000000)) return end(413);
         }
-        const reply=workspace(JSON.parse(raw));
+        const token=req.headers['x-bmf-session'];
+        const reply=req.url==='/vault'?vault.command(JSON.parse(raw),token):workspace(JSON.parse(raw),token);
         return end(reply.status,reply.data);
       }catch { return end(400); }
     }
@@ -134,7 +135,7 @@ async function main() {
       } finally { busy=false; }
     } catch { return end(503); }
   });
-  process.once('exit',endDaemon);
+  process.once('exit',()=>{vault.close();endDaemon();});
   for(const event of ['SIGINT','SIGTERM','SIGHUP'] as const) process.once(event,()=>{server.close();process.exit(0);});
   server.listen(0,host);
   await once(server,'listening');

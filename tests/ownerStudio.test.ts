@@ -85,13 +85,20 @@ describe('owner data checks', () => {
   });
 });
 
-describe('local server with a real on-disk SQLite file', () => {
+describe('local server with a persistent encrypted vault', () => {
+  let session = '';
   let server: Server, base: string, folder: string, studio: ReturnType<typeof buildStudio>;
   async function start() {
     studio = buildStudio(folder);
     server = studio.app.listen(0, '127.0.0.1');
     await new Promise<void>(resolve => server.once('listening', resolve));
     base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/spaces';
+    const command=async (mode:string)=>await fetch(base.replace('/api/spaces','/vault'),{method:'POST',
+      headers:{'x-studio':'local','content-type':'application/json'},
+      body:JSON.stringify({mode,passphrase:'fixture only 876',confirm:'fixture only 876'})}).then(x=>x.json()) as any;
+    const status=await command('status');
+    session=(await command(status.exists?'open':'create')).token;
+    expect(session).toHaveLength(64);
   }
   async function stop() {
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -102,14 +109,14 @@ describe('local server with a real on-disk SQLite file', () => {
   async function post(path: string, body: any, version = 0, digest = '', method = 'POST') {
     const raw = typeof body === 'string';
     const response = await fetch(base + path, {
-      method, headers: { 'x-studio': 'local', 'x-version': String(version), 'x-digest': digest,
+      method, headers: { 'x-bmf-session':session, 'x-studio': 'local', 'x-version': String(version), 'x-digest': digest,
         'content-type': raw ? 'text/csv' : 'application/json' },
       body: raw ? body : JSON.stringify(body)
     });
     return { status: response.status, data: await response.json() as any };
   }
   const create = async (name: string) => '/' + (await post('', { name })).data.id;
-  const get = async (path: string) => await (await fetch(base + path)).json() as any;
+  const get = async (path: string) => await (await fetch(base + path,{headers:{'x-bmf-session':session}})).json() as any;
   const save = (space: string, version = 0, text = csv) => post(space + '/save?name=jobs.csv',
     { rules: ready().rules, file: Buffer.from(text).toString('base64') }, version, from(text).digest);
 
@@ -138,7 +145,7 @@ describe('local server with a real on-disk SQLite file', () => {
     expect((await post(one + '/undo', {}, 3)).data.report.records[0].customer).toBe('West, Café');
     expect((await post(one, { name: 'Catering' }, 4, '', 'DELETE')).status).toBe(400);
     expect((await post(one, { name: 'Repair' }, 4, '', 'DELETE')).status).toBe(200);
-    expect((await fetch(base + one)).status).toBe(404);
+    expect((await fetch(base + one,{headers:{'x-bmf-session':session}})).status).toBe(404);
     expect((await get(two)).name).toBe('Catering');
   });
   it('leaves the saved file untouched after a bad preview or wrong digest', async () => {
@@ -150,6 +157,7 @@ describe('local server with a real on-disk SQLite file', () => {
     expect((await get(id)).report.summary.total).toBe(3);
   });
   it('permits only a local origin and explicit studio mutations', async () => {
+    expect((await fetch(base)).status).toBe(401);
     expect((await fetch(base, { method: 'POST' })).status).toBe(403);
     expect((await fetch(base, { headers: { Origin: 'https://example.invalid' } })).status).toBe(403);
     expect((await fetch(base.replace('/api/spaces', '/studio.js'))).status).toBe(200);

@@ -29,6 +29,10 @@ const kit=unzipSync(await readFile(resolve(path,'..','Offline-pilot.zip')));
 assert.deepEqual(Object.keys(kit).sort(),['Compare-deliveries.html','Daylist.html','NOTICE.txt','Start here.txt']);
 assert.equal(Buffer.from(kit['Compare-deliveries.html']).toString('utf8'),comparePage);
 assert.equal(Buffer.from(kit['Daylist.html']).toString('utf8'),html);
+const vaultKit=unzipSync(await readFile(resolve(path,'..','Daylist-vault.zip')));
+assert.deepEqual(Object.keys(vaultKit).sort(),['Compare-deliveries.html','Daylist.html','NOTICE.txt','Open Daylist.cmd','Open private workspace.cmd','Start here.txt','daylist.cjs']);
+assert.match(Buffer.from(vaultKit['Open private workspace.cmd']).toString(),/daylist\.cjs" --tools-only --open/);
+for (const name of Object.keys(vaultKit)) assert.ok(Buffer.from(vaultKit[name]).equals(await readFile(resolve(path,name))));
 const storage=await mkdtemp(resolve(tmpdir(),'daylist-check-'));
 async function launch(test) {
 const child=spawn(process.execPath,[resolve(path,'daylist.cjs'),'--tools-only'],{
@@ -61,11 +65,22 @@ try{
     console.log('Workspaces unavailable: run this gate on Node 22.13+ or 24 for the storage tests.');
     return;
   }
+  const unlock=async(mode,extra={})=>{
+    const r=await fetch(url+'/vault',{method:'POST',headers:{Origin:url,'Content-Type':'application/json'},
+      body:JSON.stringify({mode,passphrase:'synthetic secret phrase',confirm:'synthetic secret phrase',...extra})});
+    assert.equal(r.status,200);
+    return r.json();
+  };
+  const state=await unlock('status');
+  let token='';
   const post=async(body,status=200,origin=url)=>{
-    const reply=await fetch(url+'/workspace',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const reply=await fetch(url+'/workspace',{method:'POST',headers:{'X-BMF-Session':token,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
     assert.equal(reply.status,status);
     return reply.json();
   };
+  await post({action:'list'},401);
+  token=(await unlock(state.exists?'open':'create')).token;
+  assert.equal(token.length,64);
   await post({action:'list'},403,'https://unrelated.invalid');
   assert.equal((await fetch(url+'/workspace')).status,404);
   await test(post);
@@ -85,7 +100,8 @@ const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
 let a,b,studioId,studioVersion;
-let trained,baseModel;
+let trained,baseModel,stock;
+const stockGrid=(ids)=>({title:'Parts',headers:['SKU','On hand','Threshold'],rows:ids.map((id,i)=>({row:2+i,cells:[id,'1','2']}))});
 const labRef=r=>({action:'lab',id:r.id,name:r.name,version:r.version,confirmed:true});
 const source=(shop)=>({
   format:'daylist-ops-1',workspace:shop.id,shop:'Kitchen',asOf:date,exportedAt:'2026-12-18T03:00:00.000Z',
@@ -145,6 +161,14 @@ try {
         ({row:i+2,cells:['B-'+i,f,i<3?'Paint':'Frame']}))}]};
     await post(setup,400);
     const fresh=await post({...setup,confirmed:true});
+    const parts=await post({action:'lab',op:'create',id:null,version:0,name:'Parts Store',tables:[stockGrid(['STORE-SKU-0004'])],confirmed:true});
+    const approveRoutine={...labRef(parts),op:'operate',actionData:{event:'enable',rule:{
+      kind:'stock',table:0,id:0,status:-1,stage:'',value:1,limit:2,team:'Back office'}}};
+    await post({...approveRoutine,confirmed:false},400);
+    const active=await post(approveRoutine);
+    await post(approveRoutine,409);
+    await post({...labRef(active),op:'operate',actionData:{event:'charge',number:1,row:2}},400);
+    stock=await post({...labRef(active),op:'operate',actionData:{event:'done',number:1,row:2}});
     const train={...labRef(fresh),op:'train',task:{table:0,target:2,inputs:[1]}};
     await post({...train,task:{table:0,target:2,inputs:[2]}},400);
     const fitted=await post(train);
@@ -157,6 +181,10 @@ try {
   });
   await launch(async post=>{
     const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
+    const parts=await post({...labRef(stock),op:'append',index:0,tables:[stockGrid(['STORE-SKU-0005'])]});
+    assert.deepEqual(parts.archive.journal.map(e=>e.event),['enable','done']);
+    assert.equal(parts.archive.routines[0].team,'Back office');
+    assert.equal(parts.archive.tables[0].rows.length,2);
     const restored=await post({...labRef(trained),op:'read'});
     assert.deepEqual(restored.archive.model,trained.archive.model);
     const undone=await post({...labRef(restored),op:'correct',lesson:{row:2,label:''}});
@@ -206,8 +234,11 @@ try {
     console.log('Studio: verified explicit approval, restart, isolated history, stale writes, field projection and reset.');
     console.log('Workspaces: verified two shops with ID 007, restart, decisions, dates, column preferences, rule approval, corrections, removal, stale writes and cross-origin rejection.');
   });
+  const file=await readFile(resolve(storage,'daylist-main.vault'));
+  for (const text of ['SQLite format 3','synthetic secret phrase','Back office','STORE-SKU-0004','Dairy','Bike workshop'])assert.ok(!file.includes(text));
+  console.log('Encrypted workspace: verified access control, queue persistence, append, stale saves and ciphertext on disk.');
   console.log('Daylist: verified offline script hash, no external assets and loopback-only tools without a model.');
 }finally{
-  await unlink(resolve(storage,'workspaces.db')).catch(e=>{ if(e.code!=='ENOENT') throw e; });
+  await unlink(resolve(storage,'daylist-main.vault')).catch(e=>{ if(e.code!=='ENOENT') throw e; });
   await rmdir(storage);
 }

@@ -62,12 +62,12 @@ Try “Subscription for #007”, “Next delivery for #007”, “Balance for #0
     Owner console → explicit private snapshot → Operations → optional day draft
     Browser: local spreadsheet → mapped roster + notes → review → private export
                                               ↕
-                          optional loopback launcher → local SQLite (explicit saves)
+                          optional loopback launcher → SQLite in memory → encrypted snapshot
                                                      → dedicated local Ollama (language help)
 
 The offline HTML has a hashed script, no external assets and no network permission. The separate Node launcher serves this page on a random IPv4 loopback port. Only same-origin requests can invoke inference. It starts a dedicated Ollama child with cloud disabled and looks for a supported existing tag; it does not pull models. Model metadata is checked before inference. Only an unrecognized question or one selected note goes to that local model. A fixed set of read-only views and exact-source quote checks constrain the response. **A valid quote does not prove the suggested meaning.** The model gets neither a DB connection nor a messaging tool.
 
-The original spreadsheet stays in the browser. Workspaces are **not encrypted or access-controlled between people on one PC**. Use separate OS accounts for people who should not see each other's data. The launcher stores workspaces in `.daylist/workspaces.db` under your OS user folder. Keep it outside cloud sync. To back up, stop every launcher first and copy that folder to private local storage. Browser extensions, print spooling and synced downloads are outside this boundary. Saved days are working copies, not an audit ledger. There is no automatic migration to the separate owner console.
+The browser projects your selection. The [local launcher](PRIVATE-WORKSPACES.md) saves to an encrypted vault in `~/.daylist`. Protect original spreadsheets and exported files separately. Browser extensions, print spooling and synced downloads are outside this boundary. Saved days are working copies. The separate owner console is independent.
 
 ## Build and test
 

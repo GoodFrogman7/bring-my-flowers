@@ -25,7 +25,7 @@ Use the same text IDs including leading zeros. Use YYYY-MM-DD or day/month/four-
 
 **Approvals and limits.** The importer reads visible worksheets with up to 100 columns and 2,000 rows each. Keep files under 4 MB. A workspace accepts at most 12 tables, 10,000 selected records and 2.4 million serialized characters. Dated stops use the existing desk limits (1,500 stops, 300 update lines); reduce the input if a draft is too large. Pin one business per workspace. Review excluded rows and notes before acting.
 
-**Privacy.** Selected fields, source labels, row numbers and decision history are saved unencrypted on the PC. Use an OS account with restricted access and a local folder outside cloud sync. Header help is opt-in: it sends the selected headings to a dedicated local Ollama instance. A chosen label can itself contain private information. The local model never approves a rule. The original files are not modified. To back up, stop all launchers before copying the private .daylist folder.
+**Privacy.** Selected fields, source labels, row numbers and decision history are saved in a [local encrypted vault](PRIVATE-WORKSPACES.md). Existing databases and exports remain readable. Use an OS account with restricted access and a local folder outside cloud sync. Header help is opt-in: it sends the selected headings to a dedicated local Ollama instance. A chosen label can itself contain private information. The local model never approves a rule. The original files are not modified. To back up, stop all launchers before copying the private .daylist folder.
 
 ## Architecture and safeguards
 

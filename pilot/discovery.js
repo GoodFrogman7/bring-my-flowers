@@ -4,10 +4,12 @@ import {todayIST,addDays} from '../src/business/dates';
 import {words,replyLanguage,say} from '../src/business/dayLanguage';
 import {headerRow,keepColumns,newArchive,inspectTables,suggestTask,candidate,inputAllowed,
   startTraining,correct,signals,effective,appendRecords,evaluate,watchList,toggleWatch} from '../src/business/discovery';
+import {resetModel} from '../src/business/discovery';
+import {understand,queues,choices,runQueue,validateRule,operate,usableColumn} from '../src/business/workQueue';
 import {classifier} from '../src/business/fitLocal';
 
 function sample(){
-  const jobs=[['Ticket ID','Device','Issue','Team']];
+  const jobs=[['Ticket ID','Device','Issue','Team','Stage','Due date']];
   const log=[['Ticket ID','Date','Stage']];
   const problems=['screen cracked','glass damage','cracked display','screen flicker','glass broken',
     'battery hot','battery dead','charging fault','charging socket','battery swap',
@@ -15,13 +17,13 @@ function sample(){
   const day=todayIST();
   for(const [i,p] of problems.entries()){
     const id='R-'+String(101+i);
-    jobs.push([id,['Handset','Tablet','Laptop'][i%3],p,i<5?'Display':i<10?'Power':'']);
+    jobs.push([id,['Handset','Tablet','Laptop'][i%3],p,i<5?'Display':i<10?'Power':'',i%5===0?'Hold':'Open',addDays(day,i-8)]);
     log.push([id,addDays(day,-22+i),'Received']);
     if(i<12)log.push([id,addDays(day,-21+i),'Diagnosed']);
     if(i<10)log.push([id,addDays(day,-19+i),'Ready']);
   }
   log.push(['R-999',day,'Received']);
-  return newArchive([keepColumns('Repair tickets',jobs,0,[0,1,2,3]),keepColumns('Job history',log,0,[0,1,2])]);
+  return newArchive([keepColumns('Repair tickets',jobs,0,[0,1,2,3,4,5]),keepColumns('Job history',log,0,[0,1,2])]);
 }
 export function discoveryLab(ui){
   const {page,error,node,div,stack,box,row,bold,small,heading,label,textInput,select,button,link,
@@ -69,7 +71,7 @@ export function discoveryLab(ui){
       report=inspectTables(archive.tables,reference);
       const menu=div('sfStep');
       for(const [key,name] of [['overview','Business map'],['sources','Sources'],['issues','Checks · '+report.findings.length],
-        ['model','Train model'],['watches','Automations'],['review','Review queue']]){
+        ['work','Work queue'],['model','Train model'],['watches','Automations'],['review','Review queue']]){
         const b=button(name,()=>show(key));b.setAttribute('aria-current',String(mode===key));menu.append(b);
       }
       page.append(menu);
@@ -77,6 +79,7 @@ export function discoveryLab(ui){
       if(tab==='overview')overview();
       if(tab==='sources')sources();
       if(tab==='issues')checks();
+      if(tab==='work')dailyWork();
       if(tab==='model')train();
       if(tab==='watches')automations();
       if(tab==='review')queue();
@@ -153,7 +156,7 @@ export function discoveryLab(ui){
     if(append)left.prepend(link('Cancel import',()=>{inputs=[];show('overview');}));
     const confirmSelection=textInput('','checkbox');
     if(inputs.length)left.append(box(heading('Confirm selection'),
-      small(storage&&!example?'The selected records and model will be stored unencrypted on this PC. Check for private data.':'This is a temporary session. Reloading discards changes.'),
+      small(storage&&!example?'Selected records, rules and models are stored in this encrypted vault. Check for private data.':'This is a temporary session. Reloading discards changes.'),
       node('label','',confirmSelection,'I checked the selected columns and source rows.'),button(append?'Append records':'Analyze on this device →',async()=>{
         if(!confirmSelection.checked)throw Error('Confirm the source selection first.');
         company.name=company.name.trim();
@@ -203,7 +206,7 @@ export function discoveryLab(ui){
       const main=ids.find(p=>p.unique===p.filled&&p.filled===x.rows.length);
       const level=flows.some(f=>f.table===i)?'Dated activity':main?'One row per '+main.name:dates.length?'Dated records':'Table';
       diagram.append(div('sfLine',spread(bold(x.title),badge(level)),
-        small(x.rows.length+' rows · '+ps.length+' fields · '+ps.filter(p=>p.shape==='category').length+' categories'),
+        small(x.rows.length+' rows · '+ps.length+' fields · '+ps.filter(p=>p.shape==='category').length+' category fields'),
         link('Inspect columns →',()=>{selectedTable=i;show('sources');})));
     }
     if(!links.length&&t.length>1)diagram.append(small('No unique parent with at least three overlapping IDs. Tables remain separate.'));
@@ -265,7 +268,20 @@ export function discoveryLab(ui){
         task?'Try predicting '+t[task.table].headers[task.target]+' for new rows in '+t[task.table].title+'. Choose only inputs you know before the decision.':
           'Pick a table, select the relevant fields and assign your own review categories.'),
       button(archive.task?'Review predictions →':'Set up training →',()=>show(archive.task?'review':'model'),'primary'));
-    page.append(stats,div('sfPane',stack(assistant,process,diagram),stack(opportunity,
+    const needs=box(heading('What I still need'),
+      small('Confirm how the work is tracked before creating tasks.'),
+      ...t.map((grid,i)=>{
+        const {suggestions,questions}=understand(grid,i);
+        return div('sfLine',bold(grid.title),...questions.map(q=>small(q)),
+          link(suggestions.length?suggestions.map(r=>queues[r.kind]).join(' · ')+' →':'Map a custom workflow →',
+            ()=>{selectedTable=i;show('work');}));
+      }));
+    const running=(archive.routines||[]).filter(r=>r.enabled);
+    if(running.length){
+      const count=running.reduce((n,r)=>n+runQueue(archive,r,todayIST(),r.number).active.length,0);
+      page.append(div('sfIntro',button(count+(count===1?' open task':' open tasks')+' · View work queue',()=>show('work'),'primary')));
+    }
+    page.append(stats,div('sfPane',stack(assistant,process,diagram),stack(needs,opportunity,
       box(heading('What needs attention?'),...findings.slice(0,4).map(f=>evidence(f.table,f.rows,f.title)),
         small('Suggestions only. Source tables remain unchanged.'),link('See all checks →',()=>show('issues'))))));
   }
@@ -337,7 +353,7 @@ export function discoveryLab(ui){
         button('Review predictions →',()=>show('review'),'primary'));
       const reset=button('Reset model & labels',async()=>{
         if(!confirm('Remove this model and all manual labels from this workspace? Original imported records remain. This cannot be undone.'))return;
-        await commit('reset',{},()=>newArchive(archive.tables));trial=null;show('model');
+        await commit('reset',{},()=>resetModel(archive));trial=null;show('model');
       });
       page.append(div('sfPane',model,stack(experiment(),box(heading('Recent corrections'),
         small('Original values stay intact. Restore an original in the review queue.'),
@@ -357,7 +373,7 @@ export function discoveryLab(ui){
         const inputs=[];
         for(const p of ps.filter(p=>inputAllowed(p)&&p.col!==Number(target.value))){
           const check=textInput('','checkbox');
-          check.checked=inputs.length<5&&p.shape!=='numeric';
+          check.checked=example&&i===0&&Number(target.value)===3 ? p.col===1||p.col===2 : inputs.length<5&&p.shape!=='numeric';
           inputs.push([p.col,check]);
         }
         signals.replaceChildren(...inputs.map(([col,c])=>node('label','',c,ps[col].name)));
@@ -380,6 +396,95 @@ export function discoveryLab(ui){
       box(heading('Local training'),small('Each saved correction refits a small classifier from the current labels. Corrections replace earlier labels for the same row.'),
         info('No automatic assignment. No payments or messages. Original data stays unchanged.'),
         example?small('Try predicting Team from Issue and Device. Then correct a ticket in Review queue and watch the weights change.'):null)));
+  }
+  function dailyWork(){
+    const today=todayIST(),saved=archive.routines||[];
+    const update=async actionData=>{
+      await commit('operate',{actionData},()=>operate(archive,actionData));
+      show('work',false);
+    };
+    const list=stack();
+    if(!saved.some(r=>!r.retired))list.append(box(heading('Build a daily work queue'),
+      small('Choose your trigger and check the preview. Once approved, each routine picks up matching rows automatically when you add records or reopen this view.'),
+      small('The queue stays here. Marking a task complete never edits an order, collects money, contacts a customer or sends instructions.')));
+    for(const routine of saved.filter(r=>!r.retired)){
+      const {number,table,kind,enabled,team,status,stage}=routine;
+      const t=archive.tables[table];
+      const card=box(spread(heading(team),badge(enabled?'Running':'Paused',!enabled)),
+        bold(t.title+' · '+queues[kind]),small((status<0?'No status field':t.headers[status]+' = '+stage)+' · ID from '+t.headers[routine.id]),
+        button(enabled?'Pause routine':'Resume routine',()=>update({number,event:enabled?'pause':'resume'})));
+      if(!enabled)card.append(link('Retire and remap',()=>{
+        if(confirm('Retire this routine? Earlier history stays in the vault. Create a new mapping to replace it.'))
+          return update({number,event:'retire'});
+      }));
+      if(enabled){
+        const q=runQueue(archive,routine,today,number);
+        const held=q.held.reduce((n,g)=>n+g.rows.length,0);
+        card.append(small(q.active.length+' to do · '+q.finished.length+' completed · '+held+' held · '+q.other+' outside rule'));
+        for(const group of q.held)card.append(evidence(table,group.rows,'Review · '+group.reason));
+        const index=new Map(t.rows.map(r=>[r.row,r]));
+        const render=(rows,complete)=>{
+          const box=stack();
+          let shown=0;
+          const more=button('Show more',draw);
+          function draw(){
+            for(const n of rows.slice(shown,shown+15)){
+              const c=index.get(n).cells;
+              const detail=kind==='stage'?stage:c[routine.value]+(kind==='stock'?' / '+c[routine.limit]:'');
+              box.append(div('sfLine',spread(bold(c[routine.id]+' · '+detail),
+                button(complete?'Reopen':'Mark done',()=>update({number,row:n,event:complete?'reopen':'done'}))),evidence(table,[n])));
+            }
+            shown+=15; more.remove(); if(shown<rows.length)box.append(more);
+          }
+          draw();
+          return box;
+        };
+        card.append(render(q.active,false));
+        if(q.finished.length)card.append(node('details','sfFacts',node('summary','','Completed tasks'),render(q.finished,true)));
+      }
+      list.append(card);
+    }
+    const table=tableSelect(),t=archive.tables[selectedTable],profile=understand(t,selectedTable);
+    const kind=select(Object.entries(queues),profile.suggestions[0]?.kind||'stage');
+    const fields=stack(),preview=stack();
+    const setup=box(heading('Set up a routine'),label('Source table',table),
+      ...profile.questions.map(q=>small(q)),label('Local task',kind),fields,preview);
+    table.onchange=()=>{selectedTable=Number(table.value);show('work',false);};
+    function map(){
+      fields.replaceChildren();preview.replaceChildren();
+      const suggested=profile.suggestions.find(r=>r.kind===kind.value);
+      const cols=[[-1,'Choose a field'],...t.headers.flatMap((h,i)=>usableColumn(h)?[[i,h]]:[])];
+      const pick=key=>select(cols,suggested?.[key]??-1);
+      const id=pick('id'),status=pick('status'),value=pick('value'),limit=pick('limit'),team=textInput('','text',60);
+      const stage=select([],''),stageField=label('Run for this exact stage',stage);
+      function stages(){
+        stage.replaceChildren(new Option('Choose an active stage',''));
+        for(const option of choices(t,Number(status.value)))stage.add(new Option(option,option));
+        stageField.hidden=kind.value==='stock'&&status.value==='-1';
+      }
+      stages();
+      fields.append(label('Unique record ID',id),label(kind.value==='stock'?'Status if present':'Status or stage',status),stageField);
+      if(kind.value!=='stage')fields.append(label(({due:'Due date · YYYY-MM-DD or day/month/year',stock:'Quantity available',balance:'Remaining balance'})[kind.value],value));
+      if(kind.value==='stock')fields.append(label('Reorder at or below',limit));
+      fields.append(label('Queue or team name',team),small('One item per ID. Check the selected stage, date format and units. Blank values are never assumed to be zero.'));
+      status.onchange=stages;
+      fields.oninput=fields.onchange=()=>preview.replaceChildren();
+      fields.append(button('Preview tasks',()=>{
+        const rule=validateRule(archive.tables,{kind:kind.value,table:selectedTable,id:Number(id.value),
+          status:Number(status.value),stage:stage.value,value:Number(value.value),limit:Number(limit.value),team:team.value});
+        const q=runQueue(archive,rule,today);
+        preview.replaceChildren(bold(q.active.length+' tasks · '+q.other+' outside rule'),
+          ...q.held.map(h=>evidence(selectedTable,h.rows,h.reason)));
+        if(q.active.length)preview.append(evidence(selectedTable,q.active,'Check matching rows'));
+        preview.append(small('Also applies to future rows matching this rule. You can pause it at any time.'),
+          button('Approve local routine',()=>update({event:'enable',rule}),'primary'));
+      }));
+    }
+    kind.onchange=map;map();
+    const history=(archive.journal||[]).slice(-15).reverse();
+    if(history.length)list.append(box(heading('Recent activity'),...history.map(j=>small(
+      j.at.slice(0,16).replace('T',' ')+' UTC · '+saved[j.number-1].team+' · '+j.event+(j.row?' · row '+j.row:'')))));
+    page.append(small('Daily review · '+today+' · India time · This workspace only'),div('sfPane',list,setup));
   }
   function automations(){
     if(!archive.task){
