@@ -32,11 +32,8 @@ export interface OrderDraft {
  */
 export class OrderSessionStore {
   private sessions: Map<string, OrderDraft> = new Map();
-  private ttlMs: number;
 
-  constructor(ttlMs: number = 10 * 60 * 1000) {
-    this.ttlMs = ttlMs;
-  }
+  constructor(private ttlMs = 10 * 60 * 1000) {}
 
   get(phone: string): OrderDraft | null {
     const draft = this.sessions.get(phone);

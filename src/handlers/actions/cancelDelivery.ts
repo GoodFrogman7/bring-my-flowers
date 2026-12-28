@@ -21,7 +21,6 @@ export async function cancelDelivery(
       };
     }
 
-    // Update order status
     const notes = reason || 'Customer requested cancellation';
     await dataStore.updateOrderStatus(order.order_id, 'CANCELED', notes);
 
@@ -31,16 +30,12 @@ export async function cancelDelivery(
       await dataStore.updateInventory(item.name, item.quantity);
     }
 
-    // Find and update delivery
     const delivery = await dataStore.getDeliveryByOrderId(order.order_id);
     if (delivery) {
       await dataStore.updateDeliveryStatus(delivery.delivery_id, 'CANCELED');
-      
-      // Notify delivery boy
       await notifier.notifyCancellation(order, delivery);
     }
 
-    // Send confirmation to customer
     const confirmationDetails = `Your delivery for ${order.date} has been canceled.
 Order ID: ${order.order_id}
 Items: ${order.items}
@@ -68,4 +63,3 @@ ${reason ? `Reason: ${reason}` : ''}`;
     };
   }
 }
-

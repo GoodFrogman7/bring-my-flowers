@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -6,6 +6,19 @@ import * as XLSX from 'xlsx';
 import { openDb, BusinessDb } from '../src/business/db';
 import { writeMasterView } from '../src/business/exportMaster';
 import { applyInstruction } from '../src/business/actions';
+
+// Column positions in the MASTER export
+const COL = {
+  ACTIVE: 0,
+  ID: 2,
+  PACK: 10,
+  PAYMENT_STATUS: 14,
+  COLLECT: 15,
+  REMARKS: 16,
+  RESTRICTION: 17,
+  FIRST_DELIVERY: 19,
+  FIRST_CHANGED: 20
+};
 
 let db: BusinessDb;
 let dir: string;
@@ -28,6 +41,11 @@ beforeEach(() => {
               VALUES ('B77001', 'Walk-in', '9811111111', '2026-07-06', 1350, 'PENDING')`).run();
 });
 
+afterEach(() => {
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function exportGrid(): unknown[][] {
   const outPath = path.join(dir, 'master.xlsx');
   writeMasterView(db, outPath);
@@ -36,33 +54,30 @@ function exportGrid(): unknown[][] {
 
 describe('writeMasterView', () => {
   it('marks the current cycle Active 1 and older cycles Renewed, in the owner’s vocabulary', () => {
-    const grid = exportGrid();
-    const rows = grid.slice(1).filter(row => row[2] === '100');
+    const rows = exportGrid().slice(1).filter(row => row[COL.ID] === '100');
     expect(rows).toHaveLength(2);
-    expect(rows[0][0]).toBe('Renewed');            // 2026-06-01 cycle
-    expect(rows[1][0]).toBe('Active 1');           // current
-    expect(rows[1][14]).toBe('Pending');           // payment status word
-    expect(rows[1][15]).toBe(1450);                // Collect
-    expect(rows[1][19]).toBe('2026-07-06');        // 1st del Date
+    expect(rows[0][COL.ACTIVE]).toBe('Renewed');
+    expect(rows[1][COL.ACTIVE]).toBe('Active 1');
+    expect(rows[1][COL.PAYMENT_STATUS]).toBe('Pending');
+    expect(rows[1][COL.COLLECT]).toBe(1450);
+    expect(rows[1][COL.FIRST_DELIVERY]).toBe('2026-07-06');
   });
 
   it('includes bouquets as Bouquet rows', () => {
-    const grid = exportGrid();
-    const bouquet = grid.slice(1).find(row => row[2] === 'B77001')!;
-    expect(bouquet[0]).toBe('Bouquet');
-    expect(bouquet[10]).toBe(1350);
+    const bouquet = exportGrid().slice(1).find(row => row[COL.ID] === 'B77001')!;
+    expect(bouquet[COL.ACTIVE]).toBe('Bouquet');
+    expect(bouquet[COL.PACK]).toBe(1350);
   });
 
-  it('reflects a customer instruction in the next export — the pilot verification loop', () => {
+  it('reflects a customer instruction in the next export', () => {
     const customer = { id: '100', name: 'Verify Me', phones: '9876543210', address: 'H-1', zone: 'Test Zone' };
     applyInstruction(db, customer, { type: 'SKIP', weeks: 1 }, '2026-07-06');
     applyInstruction(db, customer, { type: 'RESTRICTION', flower: 'gerbera' }, '2026-07-06');
 
-    const grid = exportGrid();
-    const current = grid.slice(1).find(row => row[2] === '100' && row[0] === 'Active 1')!;
-    expect(current[16]).toContain('Skip 1 week (06/07)');   // Remarks, his stamp format
-    expect(current[16]).toContain('No gerbera (06/07)');
-    expect(current[17]).toBe('gerbera');                    // Flower Restriction column
-    expect(current[20]).toBe('2026-07-13');                 // 1st del Chngd date — the skip, visible
+    const current = exportGrid().slice(1).find(row => row[COL.ID] === '100' && row[COL.ACTIVE] === 'Active 1')!;
+    expect(current[COL.REMARKS]).toContain('Skip 1 week (06/07)');
+    expect(current[COL.REMARKS]).toContain('No gerbera (06/07)');
+    expect(current[COL.RESTRICTION]).toBe('gerbera');
+    expect(current[COL.FIRST_CHANGED]).toBe('2026-07-13'); // the skip, visible
   });
 });

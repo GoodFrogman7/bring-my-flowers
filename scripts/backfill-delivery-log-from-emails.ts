@@ -1,11 +1,12 @@
 /**
- * Backfill delivery_log from the owner's real daily "<date> Del Sheet" email
- * archive. Each file is a single-tab workbook for one delivery date — not the
- * multi-tab "dd-mm-yy" Feedback format importFeedback() expects, so this
- * rewrites each file's sole tab to that naming convention (in a temp copy,
- * never mutating the source) and feeds it through the existing, unmodified
- * importFeedback(). Safe to re-run: delivery_log has a
- * UNIQUE(customer_id, date, source) constraint.
+ * Backfill delivery_log from the owner's daily "<date> Del Sheet" archive
+ * (one YYYY-MM-DD.xlsx per delivery date).
+ *
+ * Each file holds one delivery date, but its tab name is not the dd-mm-yy form
+ * importFeedback() expects. The data tab is copied into a temp workbook under
+ * the expected name and passed through the unmodified importFeedback(). Source
+ * files are never changed. Safe to re-run: delivery_log is UNIQUE(customer_id,
+ * date, source).
  *
  *   npx ts-node scripts/backfill-delivery-log-from-emails.ts <dir-of-YYYY-MM-DD.xlsx> [db-path]
  */
@@ -40,15 +41,13 @@ for (const file of files) {
   const isoDate = file.replace('.xlsx', '');
   const srcPath = path.join(sourceDir, file);
   const workbook = XLSX.readFile(srcPath);
-  // Sheet order is inconsistent across files (some are [Sheet1], others
-  // [Sheet2, Sheet1]) — pick the tab whose header row actually has an "ID"
-  // column (the per-customer delivery rows), not just the first tab.
+  // Sheet order varies between files, so pick the tab whose header row has an
+  // "ID" column (the per-customer delivery rows), not just the first tab.
   const dataSheetName = workbook.SheetNames.find(name => {
     const firstRow = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, range: 0 })[0] as unknown[] | undefined;
     return firstRow?.some(cell => String(cell ?? '').trim().toLowerCase() === 'id');
   }) ?? workbook.SheetNames[0];
 
-  // Rewrite as a single-tab workbook named in dd-mm-yy form, in a temp copy.
   const renamed = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(renamed, workbook.Sheets[dataSheetName], toTabName(isoDate));
   const tmpPath = path.join(tmpDir, file);

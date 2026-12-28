@@ -11,11 +11,10 @@ export class RazorpayClient {
       key_id: keyId,
       key_secret: keySecret,
     });
-    // Razorpay signs webhooks with the webhook secret configured in the
-    // dashboard — NOT the API key secret.
+    // Razorpay signs webhooks with the webhook secret from the dashboard, not the API key secret.
     this.webhookSecret = webhookSecret || '';
     if (!this.webhookSecret) {
-      logger.error('RAZORPAY_WEBHOOK_SECRET not set — all payment webhooks will be rejected until it is configured (Razorpay dashboard → Webhooks)');
+      logger.error('RAZORPAY_WEBHOOK_SECRET not set: all payment webhooks will be rejected until it is configured (Razorpay dashboard > Webhooks)');
     }
     logger.info('Razorpay client initialized');
   }
@@ -29,7 +28,7 @@ export class RazorpayClient {
   }): Promise<{short_url: string; id: string}> {
     try {
       const paymentLink = await this.razorpay.paymentLink.create({
-        amount: Math.round(params.amount * 100), // Convert to paise
+        amount: Math.round(params.amount * 100),
         currency: 'INR',
         description: params.description,
         customer: {
@@ -68,47 +67,17 @@ export class RazorpayClient {
   }
 
   verifyWebhookSignature(payload: string | Buffer, signature: string): boolean {
+    if (!this.webhookSecret || !signature) return false;
+
     try {
-      if (!this.webhookSecret || !signature) {
-        return false;
-      }
-
-      const expectedSignature = crypto
-        .createHmac('sha256', this.webhookSecret)
-        .update(payload)
-        .digest('hex');
-
-      const expected = Buffer.from(expectedSignature, 'utf8');
-      const received = Buffer.from(signature, 'utf8');
+      const expected = Buffer.from(
+        crypto.createHmac('sha256', this.webhookSecret).update(payload).digest('hex')
+      );
+      const received = Buffer.from(signature);
       return expected.length === received.length && crypto.timingSafeEqual(expected, received);
     } catch (error) {
       logger.error({ error }, 'Failed to verify webhook signature');
       return false;
-    }
-  }
-
-  async getPaymentDetails(paymentId: string): Promise<any> {
-    try {
-      const payment = await this.razorpay.payments.fetch(paymentId);
-      return payment;
-    } catch (error) {
-      logger.error({ error, paymentId }, 'Failed to get payment details');
-      throw error;
-    }
-  }
-
-  async createRefund(paymentId: string, amount?: number): Promise<any> {
-    try {
-      const refund = await this.razorpay.payments.refund(paymentId, {
-        amount: amount ? Math.round(amount * 100) : undefined,
-        speed: 'normal',
-      });
-
-      logger.info({ payment_id: paymentId, refund_id: refund.id }, 'Refund created');
-      return refund;
-    } catch (error) {
-      logger.error({ error, paymentId }, 'Failed to create refund');
-      throw error;
     }
   }
 }

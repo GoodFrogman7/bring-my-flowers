@@ -70,8 +70,7 @@ describe('recurring orders round-trip', () => {
     const updated = (await mgr.getAllRecurringOrders()).find(r => r.recurring_id === 'REC-1');
     expect(updated).toMatchObject({ status: 'PAUSED', next_date: '2026-08-01' });
 
-    // REC-2 untouched
-    const other = (await mgr.getAllRecurringOrders()).find(r => r.recurring_id === 'REC-2');
+    const other =(await mgr.getAllRecurringOrders()).find(r => r.recurring_id === 'REC-2');
     expect(other?.status).toBe('ACTIVE');
   });
 

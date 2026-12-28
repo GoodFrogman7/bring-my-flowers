@@ -1,20 +1,20 @@
 import { BusinessDb } from './db';
-import { ChatMessage, LLMProvider } from '../llm/provider';
+import { ChatMessage, ChatResult, LLMProvider } from '../llm/provider';
 import { executeQaTool, qaToolDefinitions, QaToolContext } from './qaTools';
 import logger from '../utils/logger';
 
 /**
- * Owner Q&A over the business datastore using a cloud LLM with read-only
- * tools. Two steps, per the owner's requirement that every prompt is refined
- * before acting:
+ * Owner Q&A over the business datastore: a cloud LLM with read-only tools.
+ * The owner requires every prompt to be refined before it is acted on, so two
+ * steps run in order:
  *
- *   1. REFINE — rewrite the short WhatsApp-style question into an explicit,
+ *   1. REFINE: rewrite the short WhatsApp-style question into an explicit,
  *      detailed query (which figures? which date? which ranking?).
- *   2. ANSWER — a tool-calling loop where the model runs read-only queries
- *      (deliveries, collections, customers, renewals…) and composes a reply.
+ *   2. ANSWER: a tool-calling loop where the model runs read-only queries and
+ *      composes a reply.
  *
- * Failures throw; the caller (GroupAssistant) falls back to the local
- * Ollama snapshot and then the deterministic answers.
+ * Failures throw. GroupAssistant falls back to the local Ollama snapshot and
+ * then to the deterministic answers.
  */
 
 const MAX_TOOL_ROUNDS = 6;
@@ -41,7 +41,7 @@ export interface QaAgentDeps {
   today: string;
 }
 
-/** Step 1 — refine the raw question. Falls back to the original on any failure. */
+/** Returns the refined question, or the original when refinement fails or looks wrong. */
 export async function refineQuestion(provider: LLMProvider, question: string, today: string): Promise<string> {
   try {
     const result = await provider.chat(REFINE_SYSTEM, [
@@ -56,7 +56,7 @@ export async function refineQuestion(provider: LLMProvider, question: string, to
   return question;
 }
 
-/** Step 2 — the tool-calling answer loop. Throws when the provider fails. */
+/** Refines the question, then runs the tool-calling answer loop. Throws when the provider fails. */
 export async function answerQuestion(deps: QaAgentDeps, question: string): Promise<string> {
   const { provider, db, today } = deps;
   const refined = await refineQuestion(provider, question, today);
@@ -69,11 +69,7 @@ export async function answerQuestion(deps: QaAgentDeps, question: string): Promi
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const result = await provider.chat(ANSWER_SYSTEM, messages, tools);
-
-    if (result.toolCalls.length === 0) {
-      if (result.text.trim()) return result.text.trim();
-      throw new Error('Provider returned an empty answer');
-    }
+    if (result.toolCalls.length === 0) return textOrThrow(result, 'Provider returned an empty answer');
 
     messages.push({ role: 'assistant', content: result.text, toolCalls: result.toolCalls });
     for (const call of result.toolCalls) {
@@ -83,20 +79,26 @@ export async function answerQuestion(deps: QaAgentDeps, question: string): Promi
     }
   }
 
-  // Out of rounds — force a final text answer with no more tools on offer.
+  // Round budget spent: force a text answer with no tools on offer.
   const final = await provider.chat(ANSWER_SYSTEM, [
     ...messages,
     { role: 'user', content: 'Answer now with the information gathered so far.' }
   ], []);
-  if (final.text.trim()) return final.text.trim();
-  throw new Error('Provider did not produce a final answer');
+  return textOrThrow(final, 'Provider did not produce a final answer');
+}
+
+function textOrThrow(result: ChatResult, emptyMessage: string): string {
+  const text = result.text.trim();
+  if (!text) throw new Error(emptyMessage);
+  return text;
 }
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
 /**
  * Deterministic answers using the same read-only tools as the cloud agent.
- * No API key required — covers the questions owners ask most often.
+ * No API key required; covers the questions owners ask most often. Returns
+ * null when no pattern matches.
  */
 export function answerWithLocalTools(context: QaToolContext, question: string): string | null {
   const q = question.toLowerCase().trim();
@@ -109,13 +111,12 @@ export function answerWithLocalTools(context: QaToolContext, question: string): 
     return `${top.name} owes the most — ${rupees(top.owed)} (${rupees(data.totalPending)} pending in total).`;
   }
 
+  // "owe" also matches "owes", so no separate pattern is needed for it.
   const owePatterns = [
     /how much does (.+?) owe/,
     /how much (.+?) owe/,
     /does (.+?) owe/,
-    /(.+?)(?:'s)? (?:balance|outstanding|pending|debt)\b/,
-    /how much does (.+?) owes/,
-    /does (.+?) owes/
+    /(.+?)(?:'s)? (?:balance|outstanding|pending|debt)\b/
   ];
   for (const pattern of owePatterns) {
     const match = q.match(pattern);

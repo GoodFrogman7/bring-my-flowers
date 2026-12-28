@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import bodyParser from 'body-parser';
 import crypto from 'crypto';
@@ -43,18 +43,14 @@ function post(params: Record<string, string>, signature?: string) {
 }
 
 beforeEach(async () => {
-  delete process.env.WEBHOOK_BASE_URL;
-  delete process.env.TWILIO_VALIDATE_WEBHOOK;
+  vi.stubEnv('WEBHOOK_BASE_URL', undefined);
+  vi.stubEnv('TWILIO_VALIDATE_WEBHOOK', undefined);
   await startApp();
 });
 
 afterEach(() => {
-  server?.close();
-});
-
-afterAll(() => {
-  delete process.env.WEBHOOK_BASE_URL;
-  delete process.env.TWILIO_VALIDATE_WEBHOOK;
+  server.close();
+  vi.unstubAllEnvs();
 });
 
 describe('twilioSignatureValidator', () => {
@@ -84,14 +80,14 @@ describe('twilioSignatureValidator', () => {
 
   it('validates against WEBHOOK_BASE_URL when set (ngrok case)', async () => {
     // Twilio signs the public URL, not the localhost one it is proxied to
-    process.env.WEBHOOK_BASE_URL = 'https://example.ngrok-free.app';
+    vi.stubEnv('WEBHOOK_BASE_URL', 'https://example.ngrok-free.app');
     const signature = sign('https://example.ngrok-free.app/webhook/whatsapp', params);
     const res = await post(params, signature);
     expect(res.status).toBe(200);
   });
 
   it('can be disabled explicitly for local testing', async () => {
-    process.env.TWILIO_VALIDATE_WEBHOOK = 'false';
+    vi.stubEnv('TWILIO_VALIDATE_WEBHOOK', 'false');
     // Validator reads the flag at creation — rebuild the app
     server.close();
     await startApp();

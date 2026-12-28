@@ -69,7 +69,7 @@ function readSheet(file: string, date: string): Sheet {
     return first?.some(c => lower(c) === 'id');
   }) ?? wb.SheetNames[0];
   const grid = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[tabName], { header: 1, defval: '' });
-  const headers = ((grid[0] ?? []) as unknown[]).map(h => String(h ?? ""));
+  const headers = ((grid[0] ?? []) as unknown[]).map(h => String(h ?? ''));
   const col = {
     id: findCol(headers, 'ID'), name: findCol(headers, 'Name'), zone: findCol(headers, 'Zone'),
     day: findCol(headers, 'Day'), slot: findCol(headers, 'Time Slot'), pack: findCol(headers, 'Pack'),
@@ -147,7 +147,6 @@ function regenSheet(db: BusinessDb, date: string): Sheet {
   return { date, source: 'dueRows()', rows, dailyRevenue: null };
 }
 
-// ---------- causes ----------
 interface Cause { code: string; detail: string }
 
 function makeClassifier(db: BusinessDb) {
@@ -171,7 +170,7 @@ function makeClassifier(db: BusinessDb) {
       const ot = oneTime.all(id) as Array<{ id: string; date: string }>;
       if (!c) {
         if (ot.length) return { code: 'F_ONE_TIME_OTHER_DATE', detail: `one_time_orders has ${id} on ${ot.map(o => o.date).join(',')}` };
-        const bouquetLike = amitRow.pack > 0 && Math.abs(amitRow.pack - amitRow.revenue) < 0.01 || /bouq|^B-/i.test(amitRow.pkg + ' ' + id);
+        const bouquetLike = (amitRow.pack > 0 && Math.abs(amitRow.pack - amitRow.revenue) < 0.01) || /bouq|^B-/i.test(amitRow.pkg + ' ' + id);
         return { code: bouquetLike ? 'F_BOUQUET_NOT_IN_DB' : 'A_NOT_IN_DB', detail: bouquetLike ? `bouquet ₹${amitRow.pack} (${amitRow.pkg})` : `unknown customer "${amitRow.name}"` };
       }
       const s = sub.get(c.id) as { id: number; status: string; frequency: string; day: string; day2: string } | undefined;
@@ -222,7 +221,6 @@ function dayDiff(a: string, b: string): number {
   return Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000);
 }
 
-// ---------- comparison ----------
 interface FieldMismatch { id: string; name: string; field: string; amit: string; bot: string }
 interface Comparison {
   amitRows: number; botRows: number; common: number;
@@ -258,7 +256,6 @@ function compare(amit: Sheet, bot: Sheet, date: string, cls: ReturnType<typeof m
   return out;
 }
 
-// ---------- main ----------
 const db = openDb(dbPath);
 const cls = makeClassifier(db);
 const amitByDate = loadAmitSheets();
@@ -286,7 +283,6 @@ for (const date of dates) {
   });
 }
 
-// ---------- aggregate ----------
 const INDEPENDENT_FROM = '2026-08-11';
 function agg(rs: DateResult[]) {
   const t = rs.reduce((s, r) => ({ a: s.a + r.regen.amitRows, b: s.b + r.regen.botRows, c: s.c + r.regen.common }), { a: 0, b: 0, c: 0 });
@@ -318,13 +314,13 @@ for (const r of results) for (const m of r.regen.mismatches) {
   fieldCount.set(m.field, e);
 }
 const dominant = (m: Map<string, number>) => [...m.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? '';
+const cnt = (prefix: string) => [...causeCount.entries()].filter(([c]) => c.startsWith(prefix)).reduce((s, [, n]) => s + n, 0);
 const topMissed = [...missByCust.entries()].sort((x, y) => y[1].dates.length - x[1].dates.length).slice(0, 25);
 const topExtra = [...extraByCust.entries()].sort((x, y) => y[1].dates.length - x[1].dates.length).slice(0, 15);
 const dayShift = results.flatMap(r => r.regen.amitOnly.filter(m => m.cause.code.startsWith('D_DAY_SHIFT')).map(m => ({ date: r.date, ...m })));
 const dayShiftBiweekly = dayShift.filter(m => m.cause.code === 'D_DAY_SHIFT_BIWEEKLY');
 const wednesdays = results.filter(r => r.weekday === 'Wednesday');
 
-// ---------- report ----------
 const fmt = (n: number) => Math.round(n).toLocaleString('en-IN');
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const L: string[] = [];
@@ -384,21 +380,19 @@ const bwSecondDay = db.prepare(`SELECT COUNT(*) AS n FROM subscriptions WHERE fr
 const bwDay2Set = db.prepare(`SELECT COUNT(*) AS n FROM subscriptions WHERE frequency='BIWEEKLY' AND status='ACTIVE' AND day2 <> ''`).get() as { n: number };
 L.push('', `Active BIWEEKLY subscriptions: ${bwSecondDay.n}; with day2 populated: ${bwDay2Set.n} (renewal.ts ignores day2 and uses fixed day + 3).`, '');
 
-// ---------- deeper checks ----------
-const dayOff = (a: string, b: string) => dayDiff(a, b);
 const hist = (m: Map<number, number>) => [...m.entries()].sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, n]) => `${k > 0 ? '+' : ''}${k}d: ${n}`).join(', ');
 // One-time orders: DB date vs Amit's actual delivery date
 const otOffsets = new Map<number, number>();
 for (const r of results) for (const m of r.regen.amitOnly) if (m.cause.code === 'F_ONE_TIME_OTHER_DATE') {
   const ds = m.cause.detail.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
-  const best = ds.map(x => dayOff(x, r.date)).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+  const best = ds.map(x => dayDiff(x, r.date)).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
   if (best !== undefined) otOffsets.set(best, (otOffsets.get(best) ?? 0) + 1);
 }
 const otLog = db.prepare(`
   SELECT o.date, (SELECT MIN(l.date) FROM delivery_log l WHERE upper(l.customer_id) = upper(o.id)) AS logdate
   FROM one_time_orders o WHERE o.date BETWEEN ? AND ?`).all(dates[0], dates[dates.length - 1]) as Array<{ date: string; logdate: string | null }>;
 const otLogOffsets = new Map<number, number>();
-for (const o of otLog) if (o.logdate) { const k = dayOff(o.logdate, o.date); otLogOffsets.set(k, (otLogOffsets.get(k) ?? 0) + 1); }
+for (const o of otLog) if (o.logdate) { const k = dayDiff(o.logdate, o.date); otLogOffsets.set(k, (otLogOffsets.get(k) ?? 0) + 1); }
 const botOneTime = botCauseCount.get('BOT_ONE_TIME') ?? 0;
 const oneTimeMisdated = (causeCount.get('F_ONE_TIME_OTHER_DATE') ?? 0) + botOneTime;
 // Package label: whose label agrees with the pack amount?
@@ -412,7 +406,11 @@ for (const r of results) for (const m of r.regen.mismatches) if (m.field === 'pa
 }
 const collectAmitZero = results.flatMap(r => r.regen.mismatches).filter(m => m.field === 'collect' && Number(m.amit) === 0).length;
 const holdCust = new Map<string, string[]>();
-for (const r of results) for (const m of r.regen.amitOnly) if (m.cause.code === 'B_SUB_HOLD') (holdCust.get(m.id) ?? holdCust.set(m.id, []).get(m.id)!).push(r.date);
+for (const r of results) for (const m of r.regen.amitOnly) if (m.cause.code === 'B_SUB_HOLD') {
+  const list = holdCust.get(m.id) ?? [];
+  list.push(r.date);
+  holdCust.set(m.id, list);
+}
 const holdStillAug = [...holdCust.values()].filter(ds => ds.some(x => x >= '2026-08-01')).length;
 const nearbyAmit = botCauseCount.get('AMIT_NEARBY_DATE') ?? 0;
 L.push('## 8. Deeper checks', '');
@@ -420,11 +418,8 @@ L.push(`- **One-time (bouquet) dates are systematically off by one.** For Amit-o
 L.push(`- **Package label mismatches (${fieldCount.get('package')?.n ?? 0}) are mostly Amit's sheet, not the bot:** judged against the pack amount (999 Delight, 1450 Bliss, 1950 Joy, 2300 Felicity, 2750 Elation, 3950 Grace) the bot's label matches in ${pkgBotOk}, Amit's in ${pkgAmitOk}, neither/unknown ${pkgOther}.`);
 L.push(`- **Collect mismatches (${fieldCount.get('collect')?.n ?? 0}) are semantic, not a gap:** Amit's "Payment" column is blank/0 in ${collectAmitZero} of them (filled after the run); the bot prints ₹ still to collect. Ignore.`);
 L.push(`- **HOLD is a stale snapshot:** ${holdCust.size} distinct customers are HOLD in the DB yet on Amit's sheets; only ${holdStillAug} of them still appear in August, i.e. the Master's Active flag at import (2026-07-08) lagged reality and the bot has no resume path from the group.`);
-L.push(`- **Weekday drift is two-sided:** Amit-only D_DAY_SHIFT* = ${cnt0('D_DAY')} plus bot-only AMIT_NEARBY_DATE = ${nearbyAmit} (bot lists the customer on a date within ±3 days of when Amit actually delivered) → ${cnt0('D_DAY') + nearbyAmit} rows.`, '');
+L.push(`- **Weekday drift is two-sided:** Amit-only D_DAY_SHIFT* = ${cnt('D_DAY')} plus bot-only AMIT_NEARBY_DATE = ${nearbyAmit} (bot lists the customer on a date within ±3 days of when Amit actually delivered) → ${cnt('D_DAY') + nearbyAmit} rows.`, '');
 
-// bridge list
-function cnt0(prefix: string) { return [...causeCount.entries()].filter(([c]) => c.startsWith(prefix)).reduce((s, [, n]) => s + n, 0); }
-const cnt = cnt0;
 const perDay = (n: number) => (n / Math.max(1, results.length)).toFixed(1);
 const bridge: Array<{ gap: string; evidence: number; fix: string }> = [
   { gap: 'One-off bouquets land on the wrong day (DB stores the ORDER date; delivery is the next day) — bot lists them a day early and misses them on the real day', evidence: oneTimeMisdated, fix: 'importMaster.ts insertOneTime: store delivery date = Master date + 1 (or add an order_date column and make dueRows() use delivery date); one-shot SQL to shift existing one_time_orders where delivery_log shows +1; keep bouquet intake from the group writing the DELIVERY date.' },
@@ -444,17 +439,21 @@ if (filesMissing.length) {
   L.push(`${filesMissing.length} of ${files.length} generated sheets had fewer than half of Amit's rows at generation time (e.g. ${filesMissing.slice(0, 3).map(r => `${r.date}: ${r.file!.botRows} vs ${r.file!.amitRows}`).join('; ')}). The regen numbers above are with today's DB (post auto-renew fix 2026-08-11); the historical files show the pre-fix state where cycles were not being continued.`, '');
 }
 
-// ---------- 9. independent window detail + coverage ----------
 const indep = results.filter(r => r.date >= INDEPENDENT_FROM);
-const causeIn = (rs: DateResult[], side: "amitOnly" | "botOnly") => { const m = new Map<string, number>(); for (const r of rs) for (const x of r.regen[side]) m.set(x.cause.code, (m.get(x.cause.code) ?? 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => c + "=" + n).join(", "); };
-L.push("## 9. Independent window (Aug 11+) detail", "");
-L.push("Amit-only causes: " + (causeIn(indep, "amitOnly") || "none"), "", "Bot-only causes: " + (causeIn(indep, "botOnly") || "none"), "");
+const tallyCauses = (items: Array<{ cause: Cause }>) => {
+  const m = new Map<string, number>();
+  for (const x of items) m.set(x.cause.code, (m.get(x.cause.code) ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c}=${n}`).join(', ');
+};
+const causeIn = (rs: DateResult[], side: 'amitOnly' | 'botOnly') => tallyCauses(rs.flatMap(r => r.regen[side]));
+L.push('## 9. Independent window (Aug 11+) detail', '');
+L.push('Amit-only causes: ' + (causeIn(indep, 'amitOnly') || 'none'), '', 'Bot-only causes: ' + (causeIn(indep, 'botOnly') || 'none'), '');
 for (const r of indep.filter(r => r.file)) {
   const f = r.file!;
-  L.push("- **" + r.date + " bot FILE vs Amit:** Amit " + f.amitRows + " rows, bot file " + f.botRows + ", common " + f.common + ", Amit-only " + f.amitOnly.length + " (" + [...f.amitOnly.reduce((m, x) => m.set(x.cause.code, (m.get(x.cause.code) ?? 0) + 1), new Map<string, number>()).entries()].map(([c, n]) => c + "=" + n).join(", ") + "), bot-only " + f.botOnly.length + " (" + [...f.botOnly.reduce((m, x) => m.set(x.cause.code, (m.get(x.cause.code) ?? 0) + 1), new Map<string, number>()).entries()].map(([c, n]) => c + "=" + n).join(", ") + ").");
+  L.push(`- **${r.date} bot FILE vs Amit:** Amit ${f.amitRows} rows, bot file ${f.botRows}, common ${f.common}, Amit-only ${f.amitOnly.length} (${tallyCauses(f.amitOnly)}), bot-only ${f.botOnly.length} (${tallyCauses(f.botOnly)}).`);
 }
 const expected: string[] = []; for (let d = dates[0]; d <= dates[dates.length - 1]; d = addDays(d, 1)) if (!amitByDate.has(d)) expected.push(d);
-L.push("", "Amit dates missing in the range (re-run picks them up automatically once the .xlsx is in Downloads or data/amit-sheets/): " + (expected.join(", ") || "none"), "");
+L.push('', 'Amit dates missing in the range (re-run picks them up automatically once the .xlsx is in Downloads or data/amit-sheets/): ' + (expected.join(', ') || 'none'), '');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'report.md'), L.join('\n'));
 fs.writeFileSync(path.join(outDir, 'details.json'), JSON.stringify({

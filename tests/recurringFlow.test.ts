@@ -1,40 +1,13 @@
-import { describe, it, expect, vi } from 'vitest';
-import { MessageHandler } from '../src/handlers/messageHandler';
-import { OwnerCommandHandler } from '../src/handlers/ownerCommands';
-import { OrderFulfillment, FulfillmentContext } from '../src/handlers/orderFulfillment';
-import { DeliveryNotifier } from '../src/notifications/deliveryNotifier';
-import { OllamaClient } from '../src/llm/ollama';
+import { describe, it, expect } from 'vitest';
+import { todayIST } from '../src/business/dates';
 import { MessageIntent } from '../src/types';
-import { InMemoryDataStore, FakeSender, fakeOllama, rose, recurring } from './helpers';
+import { createMessageHarness, fakeOllama, rose, recurring } from './helpers';
 
 const PHONE = '+919876543210';
 const OWNER = '+919999999999';
 
 function setup() {
-  const store = new InMemoryDataStore();
-  store.inventory.push(rose());
-  const sender = new FakeSender();
-  const notifier = new DeliveryNotifier(sender);
-  const ollama = fakeOllama();
-  const fulfilled: FulfillmentContext[] = [];
-  const fulfillment: OrderFulfillment = { fulfill: async ctx => { fulfilled.push(ctx); } };
-
-  const ownerCommands = new OwnerCommandHandler({
-    dataStore: store,
-    notifier,
-    sender,
-    owners: [OWNER]
-  });
-
-  const handler = new MessageHandler({
-    ollamaClient: ollama as unknown as OllamaClient,
-    dataStore: store,
-    notifier,
-    fulfillment,
-    ownerCommands
-  });
-
-  return { store, sender, ollama, fulfilled, handler };
+  return createMessageHarness({ inventory: [rose()], owners: [OWNER] });
 }
 
 describe('owner routing', () => {
@@ -91,7 +64,7 @@ describe('subscription creation flow', () => {
       amount: 500
     });
     expect(store.recurring[0].recurring_id).toMatch(/^REC-/);
-    expect(store.recurring[0].next_date > new Date().toISOString().split('T')[0]).toBe(true);
+    expect(store.recurring[0].next_date > todayIST()).toBe(true);
     expect(sender.lastMessage()).toContain('Subscription confirmed');
   });
 
@@ -181,7 +154,7 @@ describe('subscription management', () => {
 
     await handler.handleMessage(PHONE, 'resume my subscription');
     expect(store.recurring[0].status).toBe('ACTIVE');
-    expect(store.recurring[0].next_date > new Date().toISOString().split('T')[0]).toBe(true);
+    expect(store.recurring[0].next_date > todayIST()).toBe(true);
     expect(sender.lastMessage()).toContain('active again');
   });
 

@@ -1,24 +1,26 @@
 /**
- * Test script to verify Ollama is working correctly
+ * Smoke test for a local Ollama install: server health, model generation,
+ * message classification, and daily summary generation.
+ *
+ *   npm run test:ollama
  */
 import 'dotenv/config';
 import { OllamaClient } from '../src/llm/ollama';
 
 async function testOllama() {
-  console.log('🧪 Testing Ollama connection...\n');
+  console.log('Testing Ollama connection...\n');
 
   const endpoint = process.env.OLLAMA_ENDPOINT || 'http://localhost:11434';
   const model = process.env.OLLAMA_MODEL || 'llama3';
 
   const client = new OllamaClient(endpoint, model);
 
-  // Test 1: Health check
   console.log('Test 1: Health Check');
   const healthy = await client.checkHealth();
-  console.log(`✓ Ollama health: ${healthy ? 'OK' : 'FAILED'}\n`);
+  console.log(`Ollama health: ${healthy ? 'OK' : 'FAILED'}\n`);
 
   if (!healthy) {
-    console.error('❌ Ollama is not responding. Please check:');
+    console.error('Ollama is not responding. Please check:');
     console.error('1. Ollama is installed: https://ollama.ai/');
     console.error('2. Ollama is running: ollama serve');
     console.error(`3. Model is pulled: ollama pull ${model}`);
@@ -34,13 +36,12 @@ async function testOllama() {
       'Follow the instruction exactly and do not add punctuation.'
     );
     if (!response.trim()) throw new Error('Model returned an empty response');
-    console.log(`✓ Model response: ${response.trim()}\n`);
+    console.log(`Model response: ${response.trim()}\n`);
   } catch (error) {
-    console.error(`❌ Model ${model} could not generate a response`, error);
+    console.error(`Model ${model} could not generate a response`, error);
     process.exit(1);
   }
 
-  // Test 2: Message classification
   console.log('Test 3: Message Classification');
   const testMessages = [
     'No delivery today please',
@@ -60,7 +61,6 @@ async function testOllama() {
     }
   }
 
-  // Test 4: Daily summary
   console.log('Test 4: Daily Summary Generation');
   try {
     const summary = await client.generateDailySummary({
@@ -88,8 +88,7 @@ async function testOllama() {
     console.error('Failed to generate summary:', error);
   }
 
-  console.log('✅ All tests completed!');
+  console.log('All tests completed.');
 }
 
 testOllama().catch(console.error);
-

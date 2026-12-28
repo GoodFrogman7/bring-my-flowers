@@ -87,9 +87,8 @@ $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($task) {
   Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 } else {
-  # Process command-line enumeration can be denied by Windows. A local health
-  # probe is enough to avoid starting a second copy; run-bot.ps1 also checks
-  # the app lock file before launching.
+  # Process enumeration can be denied, so probe the dashboard health endpoint
+  # instead. run-bot.ps1 also checks the lock file before launching.
   $botRunning = $false
   try {
     Invoke-RestMethod -Uri $HealthUrl -TimeoutSec 2 | Out-Null
@@ -100,7 +99,6 @@ if ($task) {
   }
 }
 
-$ready = $false
 $script:waitResult = $false
 $ready = Show-StartingDialog {
   if ($script:waitSec -ge $MaxWaitSec) {

@@ -1,10 +1,24 @@
 /**
- * Date helpers pinned to the business timezone. The shop runs on IST; the
- * machine running the bot may not. Every "today" in business logic must come
- * from here, never from a bare `new Date()`.
+ * Date helpers pinned to the business timezone. The shop runs on IST but the
+ * bot's machine may not, so every "today" in business logic must come from
+ * todayIST(), never a bare `new Date()`.
  */
 
 export const BUSINESS_TZ = 'Asia/Kolkata';
+const DAY_MS = 86400000;
+const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const ORDINALS = ['0th', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th'];
+
+/** Parsed as UTC midnight so date arithmetic never depends on the machine's zone. */
+function utcDate(date: string): Date {
+  return new Date(`${date}T00:00:00Z`);
+}
+
+/** Five-field cron expression for a daily run at `time` (HH:mm). */
+export function cronFor(time: string): string {
+  const [hour, minute] = time.split(':').map(Number);
+  return `${minute} ${hour} * * *`;
+}
 
 /** Today's date in IST, YYYY-MM-DD. */
 export function todayIST(now: Date = new Date()): string {
@@ -12,14 +26,19 @@ export function todayIST(now: Date = new Date()): string {
 }
 
 export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
+  const d = utcDate(date);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().split('T')[0];
 }
 
-/** 0=Sunday … 6=Saturday for a YYYY-MM-DD date. */
+/** Whole days from `from` to `to`; negative when `to` is earlier. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((utcDate(to).getTime() - utcDate(from).getTime()) / DAY_MS);
+}
+
+/** 0=Sunday … 6=Saturday. */
 export function weekdayOf(date: string): number {
-  return new Date(`${date}T00:00:00Z`).getUTCDay();
+  return utcDate(date).getUTCDay();
 }
 
 /** Next occurrence of `weekday` strictly after `date`. */
@@ -29,15 +48,13 @@ export function nextWeekdayAfter(date: string, weekday: number): string {
   return candidate;
 }
 
-const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
 /** "Thursday" → 4; -1 when the label isn't a plain weekday name. */
 export function weekdayIndex(label: string): number {
   const target = label.trim().toLowerCase();
   return WEEKDAY_LABELS.findIndex(d => d.toLowerCase() === target);
 }
 
-/** Every weekday name mentioned in free text ("Thu n Sun", "Thursday and Sunday"), in order, deduped. */
+/** Every weekday named in free text ("Thu n Sun", "Thursday and Sunday"), in order, deduped. */
 export function weekdaysMentioned(text: string): number[] {
   const found: number[] = [];
   for (const match of text.toLowerCase().matchAll(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/g)) {
@@ -52,9 +69,9 @@ export function weekdayLabel(index: number): string {
 }
 
 /**
- * The delivery dates of one cycle, starting on `firstDate`: one per week for
- * WEEKLY; for BIWEEKLY each week also gets the customer's second visit day
- * (`day2`), falling back to +3 days when no second day is on record.
+ * Delivery dates for one cycle starting on `firstDate`: one per week. BIWEEKLY
+ * adds the customer's second visit each week (`day2`), or +3 days when no
+ * second day is on record.
  */
 export function cycleDates(firstDate: string, frequency: string, day2: string, weeks: number = 4): string[] {
   const biweekly = frequency === 'BIWEEKLY';
@@ -69,13 +86,11 @@ export function cycleDates(firstDate: string, frequency: string, day2: string, w
   return dates;
 }
 
-/** dd/mm stamp the owner uses in remarks, e.g. "(06/07)". */
+/** dd/mm stamp the owner writes in remarks, e.g. "(06/07)". */
 export function remarkStamp(date: string): string {
   const [, month, day] = date.split('-');
   return `(${day}/${month})`;
 }
-
-const ORDINALS = ['0th', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th'];
 
 export function ordinal(n: number): string {
   return ORDINALS[n] ?? `${n}th`;

@@ -1,39 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import { MessageHandler } from '../src/handlers/messageHandler';
-import { OrderFulfillment, FulfillmentContext } from '../src/handlers/orderFulfillment';
-import { DeliveryNotifier } from '../src/notifications/deliveryNotifier';
-import { OllamaClient } from '../src/llm/ollama';
 import { MessageIntent } from '../src/types';
-import { InMemoryDataStore, FakeSender, fakeOllama, rose, order } from './helpers';
+import { createMessageHarness, fakeOllama, rose, order } from './helpers';
 
 const PHONE = '+919876543210';
 
 function setup(options: { confirmationRequired?: boolean; rateLimitPerMinute?: number } = {}) {
-  const store = new InMemoryDataStore();
-  store.inventory.push(rose());
-  store.inventory.push(rose({ item_name: 'Lilies', quantity: 5, unit_price: 80 }));
-
-  const sender = new FakeSender();
-  const notifier = new DeliveryNotifier(sender);
-  const ollama = fakeOllama();
-
-  const fulfilled: FulfillmentContext[] = [];
-  const fulfillment: OrderFulfillment = {
-    fulfill: async ctx => {
-      fulfilled.push(ctx);
-    }
-  };
-
-  const handler = new MessageHandler({
-    ollamaClient: ollama as unknown as OllamaClient,
-    dataStore: store,
-    notifier,
-    fulfillment,
-    confirmationRequired: options.confirmationRequired ?? false,
-    rateLimitPerMinute: options.rateLimitPerMinute
+  return createMessageHarness({
+    inventory: [rose(), rose({ item_name: 'Lilies', quantity: 5, unit_price: 80 })],
+    ...options
   });
-
-  return { store, sender, ollama, fulfilled, handler };
 }
 
 function classifyAs(ollama: ReturnType<typeof fakeOllama>, intent: MessageIntent, extra: object = {}) {
@@ -147,7 +122,7 @@ describe('order conversation flow', () => {
     ollama.classifyMessage.mockClear();
 
     await handler.handleMessage(PHONE, 'never mind');
-    expect(sender.lastMessage()).toContain("cleared that order request");
+    expect(sender.lastMessage()).toContain('cleared that order request');
 
     // Next message is classified fresh — the session is gone
     classifyAs(ollama, MessageIntent.UNKNOWN);
@@ -174,7 +149,7 @@ describe('multi-item orders', () => {
   });
 
   it('asks for the quantity of the specific flower that lacks one', async () => {
-    const { sender, ollama, handler, fulfilled } = setup();
+    const { ollama, handler, fulfilled } = setup();
     classifyAs(ollama, MessageIntent.ORDER);
     ollama.extractOrderDetails.mockResolvedValueOnce({
       items: [{ flowers: 'roses', quantity: 5 }, { flowers: 'lilies', quantity: null }],
@@ -335,7 +310,7 @@ describe('intent routing', () => {
 
     await handler.handleMessage(PHONE, 'do you have roses?');
 
-    const prompt = ollama.generate.mock.calls[0][0] as string;
+    const prompt = ollama.generate.mock.calls[0][0];
     expect(prompt).toContain('Roses');
     expect(sender.lastMessage()).toBe('Yes, we have roses at ₹50 per stem!');
   });

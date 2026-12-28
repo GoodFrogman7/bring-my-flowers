@@ -46,8 +46,7 @@ export function parseRecurrence(message: string): RecurrenceSpec | null {
     return { frequency: 'WEEKLY', day: null };
   }
 
-  const monthly = text.match(/\bevery\s+month\b|\bmonthly\b|\beach\s+month\b/);
-  if (monthly) {
+  if (/\bevery\s+month\b|\bmonthly\b|\beach\s+month\b/.test(text)) {
     // Require "on the N" or an ordinal (5th) so a bare quantity never counts
     const dom = text.match(/\bon\s+the\s+([1-9]|1\d|2[0-8])(?:st|nd|rd|th)?\b/) ||
                 text.match(/\b([1-9]|1\d|2[0-8])(?:st|nd|rd|th)\b/);
@@ -89,7 +88,6 @@ export function nextOccurrence(frequency: RecurringFrequency, day: number, fromD
     return toDateString(d);
   }
 
-  // MONTHLY
   const from = new Date(`${fromDate}T00:00:00Z`);
   const candidate = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), day));
   if (candidate <= from) {
@@ -98,10 +96,11 @@ export function nextOccurrence(frequency: RecurringFrequency, day: number, fromD
   return toDateString(candidate);
 }
 
+const ORDINAL_SUFFIXES: Record<number, string> = { 1: 'st', 2: 'nd', 3: 'rd', 21: 'st', 22: 'nd', 23: 'rd' };
+
 /** Human description of a schedule, e.g. "every Monday" / "daily" / "on the 5th of every month". */
 export function describeSchedule(frequency: RecurringFrequency, day: number): string {
   if (frequency === 'DAILY') return 'every day';
   if (frequency === 'WEEKLY') return `every ${DAY_LABELS[day] ?? 'week'}`;
-  const suffix = day === 1 || day === 21 ? 'st' : day === 2 || day === 22 ? 'nd' : day === 3 || day === 23 ? 'rd' : 'th';
-  return `on the ${day}${suffix} of every month`;
+  return `on the ${day}${ORDINAL_SUFFIXES[day] ?? 'th'} of every month`;
 }

@@ -12,13 +12,23 @@ let sender: FakeSender;
 let fulfilled: FulfillmentContext[];
 let scheduler: DailyOpsScheduler;
 
+function makeScheduler(fulfillment: OrderFulfillment): DailyOpsScheduler {
+  return new DailyOpsScheduler({
+    dataStore: store,
+    fulfillment,
+    notifier: new DeliveryNotifier(sender),
+    owners: [OWNER],
+    ownerSender: sender
+  });
+}
+
 beforeEach(() => {
   store = new InMemoryDataStore();
   store.inventory.push(rose());
   sender = new FakeSender();
   fulfilled = [];
 
-  const fulfillment: OrderFulfillment = {
+  scheduler = makeScheduler({
     fulfill: async ctx => {
       fulfilled.push(ctx);
       // Real fulfillments decrement stock; mirror that so shortage tests are honest
@@ -26,14 +36,6 @@ beforeEach(() => {
         await store.updateInventory(item.flower.item_name, -item.quantity);
       }
     }
-  };
-
-  scheduler = new DailyOpsScheduler({
-    dataStore: store,
-    fulfillment,
-    notifier: new DeliveryNotifier(sender),
-    owners: [OWNER],
-    ownerSender: sender
   });
 });
 
@@ -96,18 +98,11 @@ describe('runRecurringOnce', () => {
 
   it('a failed fulfillment leaves next_date untouched for a retry tomorrow', async () => {
     store.recurring.push(recurring({ next_date: TODAY }));
-    const failing: OrderFulfillment = {
+    const failing = makeScheduler({
       fulfill: async () => { throw new Error('razorpay down'); }
-    };
-    const failingScheduler = new DailyOpsScheduler({
-      dataStore: store,
-      fulfillment: failing,
-      notifier: new DeliveryNotifier(sender),
-      owners: [OWNER],
-      ownerSender: sender
     });
 
-    const result = await failingScheduler.runRecurringOnce(TODAY);
+    const result = await failing.runRecurringOnce(TODAY);
 
     expect(result).toEqual({ created: 0, skipped: 1 });
     expect(store.recurring[0].next_date).toBe(TODAY);

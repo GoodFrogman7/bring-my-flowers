@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 import logger from '../utils/logger';
-import { MessageSender } from './messageSender';
+import { MessageSender, sendToEach } from './messageSender';
 
 interface CloudApiResponse {
   messages?: Array<{ id?: string }>;
@@ -25,7 +25,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   constructor(
     private readonly phoneNumberId: string,
     private readonly accessToken: string,
-    apiVersion: string = 'v22.0'
+    apiVersion = 'v22.0'
   ) {
     this.endpoint = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
   }
@@ -45,7 +45,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   async sendTemplate(
     to: string,
     templateName: string,
-    languageCode: string = 'en_US',
+    languageCode = 'en_US',
     components?: unknown[]
   ): Promise<boolean> {
     return this.send(to, {
@@ -59,10 +59,7 @@ export class CloudApiWhatsAppBot implements MessageSender {
   }
 
   async sendMessageToMultiple(recipients: string[], message: string): Promise<void> {
-    for (const recipient of recipients) {
-      await this.sendMessage(recipient, message);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    await sendToEach(this, recipients, message);
   }
 
   isConnected(): boolean {

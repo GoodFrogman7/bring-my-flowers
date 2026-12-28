@@ -4,8 +4,10 @@ import { MessageSender } from '../bot/messageSender';
 import { OllamaClient } from '../llm/ollama';
 import { processGroupMessages, formatGroupSummary } from '../business/groupUpdates';
 import { writeDelSheetDetailed } from '../business/delSheet';
+import { GROUP_POSTING_PAUSED } from '../bot/groupSilence';
 import { autoRenewDueSubscriptions, flagDormantForReview } from '../business/renewal';
-import { todayIST, addDays } from '../business/dates';
+import { todayIST, addDays, BUSINESS_TZ, cronFor } from '../business/dates';
+import { envFlag } from '../utils/config';
 import logger from '../utils/logger';
 
 export interface GroupUpdatesOptions {
@@ -15,14 +17,15 @@ export interface GroupUpdatesOptions {
   /** Optional: only the Baileys Updates-group adapter needs a group JID. */
   groupJid?: string;
   ollama?: OllamaClient;
+  /** Where the delivery .xlsx is written. Defaults to ./data. */
   delSheetDir?: string;
   /** HH:mm IST — after the day's group chatter, before staff pull tomorrow's sheet. */
   processTime?: string;
-  /**
-   * Optional personal DMs of the nightly sheet. Default off.
-   * OWNER_SHEET_DM=1 required.
-   */
+  /** Owner numbers for personal sheet DMs. Only used when OWNER_SHEET_DM=1. */
   ownerDm?: string[];
+  /** Overrides GROUP_POSTING_PAUSED (tests). */
+  groupPostingPaused?: boolean;
+  /** Business date as YYYY-MM-DD. Defaults to today in IST. */
   today?: () => string;
 }
 
@@ -41,43 +44,37 @@ export interface BusinessOpsRunResult {
 
 /** Personal sheet DMs are off unless OWNER_SHEET_DM is explicitly enabled. */
 export function ownerSheetDmEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.OWNER_SHEET_DM || '0').trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  return envFlag(env.OWNER_SHEET_DM);
 }
 
 /**
- * Auto-posting the .xlsx into the Updates group is on by default (staff pull
- * from the group; owner uses the dashboard). Set GROUP_SHEET_SEND=0 to disable.
+ * Whether the nightly .xlsx is posted to the Updates group. Never while group
+ * posting is paused; otherwise on by default, and GROUP_SHEET_SEND=0 turns it off.
  */
-export function groupSheetSendEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.GROUP_SHEET_SEND ?? '1').trim().toLowerCase();
-  if (raw === '0' || raw === 'false' || raw === 'no') return false;
-  return raw === '1' || raw === 'true' || raw === 'yes' || env.GROUP_SHEET_SEND === undefined;
+export function groupSheetSendEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+  paused: boolean = GROUP_POSTING_PAUSED
+): boolean {
+  if (paused) return false;
+  return env.GROUP_SHEET_SEND === undefined || envFlag(env.GROUP_SHEET_SEND);
 }
 
 /**
- * Nightly auto-summary text in the Updates group. Off by default so the bot
- * stays quiet unless invoked. Set GROUP_NIGHTLY_SUMMARY=1 to re-enable.
+ * Nightly auto-summary text in the Updates group. Never while group posting is
+ * paused; otherwise off unless GROUP_NIGHTLY_SUMMARY=1.
  */
-export function groupNightlySummaryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.GROUP_NIGHTLY_SUMMARY || '0').trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+export function groupNightlySummaryEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+  paused: boolean = GROUP_POSTING_PAUSED
+): boolean {
+  return !paused && envFlag(env.GROUP_NIGHTLY_SUMMARY);
 }
-
-function cronFor(time: string): string {
-  const [hour, minute] = time.split(':').map(Number);
-  return `${minute} ${hour} * * *`;
-}
-
-/** The business runs on IST regardless of where the host laptop's clock is set. */
-const TIMEZONE = 'Asia/Kolkata';
 
 /**
  * Nightly business job: apply staged staff messages, regenerate tomorrow's
  * delivery sheet on disk for the owner dashboard, and optionally post the
- * .xlsx to the Updates group. Personal owner DMs stay off unless
- * OWNER_SHEET_DM=1. On-demand "Bot, send sheet" is handled live by
- * GroupAssistant when the legacy WhatsApp adapter is enabled.
+ * .xlsx to the Updates group. On-demand "Bot, send sheet" is answered live by
+ * GroupAssistant instead.
  */
 export class GroupUpdatesScheduler {
   private job: cron.ScheduledTask | null = null;
@@ -92,8 +89,8 @@ export class GroupUpdatesScheduler {
     this.job = cron.schedule(cronFor(processTime), async () => {
       logger.info('Group-updates processing triggered');
       await this.runOnce();
-    }, { timezone: TIMEZONE });
-    logger.info({ processTime, timezone: TIMEZONE }, 'Group updates scheduler started');
+    }, { timezone: BUSINESS_TZ });
+    logger.info({ processTime, timezone: BUSINESS_TZ }, 'Group updates scheduler started');
   }
 
   stop(): void {
@@ -104,14 +101,16 @@ export class GroupUpdatesScheduler {
 
   async runOnce(): Promise<BusinessOpsRunResult> {
     const { db, sender, groupJid, ollama, delSheetDir, ownerDm } = this.options;
+    const paused = this.options.groupPostingPaused ?? GROUP_POSTING_PAUSED;
+    const groupSheetSend = Boolean(sender && groupJid) && groupSheetSendEnabled(process.env, paused);
+    const groupSummary = Boolean(sender && groupJid) && groupNightlySummaryEnabled(process.env, paused);
     const today = this.today();
     const tomorrow = addDays(today, 1);
 
     const result = await processGroupMessages(db, today, ollama);
 
-    // Real customers essentially never text "renew" — the owner just keeps
-    // extending everyone by default. Without this, subscriptions silently
-    // stop appearing on the sheet the moment their current cycle runs out.
+    // Customers almost never text "renew", so due subscriptions are extended
+    // here. Without this they silently drop off the sheet when a cycle ends.
     const renewal = autoRenewDueSubscriptions(db, today);
     if (renewal.flagged.length > 0) {
       const newlyFlagged = flagDormantForReview(db, renewal.flagged, new Date().toISOString());
@@ -127,13 +126,11 @@ export class GroupUpdatesScheduler {
     const caption = `Delivery sheet for ${tomorrow} — ${sheet.rows} rows, ${sheet.autoAssigned} auto-assigned` +
       (sheet.manual.length > 0 ? `, ${sheet.manual.length} manual (see Procurement tab)` : '');
 
-    const groupMessagingEnabled = Boolean(sender && groupJid);
-
-    if (sender && groupJid && groupNightlySummaryEnabled()) {
+    if (sender && groupJid && groupSummary) {
       await sender.sendMessage(groupJid, formatGroupSummary(result, today));
     }
 
-    if (sender && groupJid && groupSheetSendEnabled()) {
+    if (sender && groupJid && groupSheetSend) {
       if (sender.sendDocument) {
         const sent = await sender.sendDocument(groupJid, outPath, caption);
         if (!sent) await sender.sendMessage(groupJid, `${caption}\n(file send failed — saved at ${outPath})`);
@@ -143,8 +140,8 @@ export class GroupUpdatesScheduler {
     }
 
     const dmOwners = sender && ownerSheetDmEnabled() ? (ownerDm ?? []) : [];
-    for (const owner of dmOwners) {
-      if (sender?.sendDocument) {
+    if (sender?.sendDocument) {
+      for (const owner of dmOwners) {
         const sent = await sender.sendDocument(owner, outPath, caption);
         if (!sent) logger.error({ owner, outPath }, 'Failed to DM nightly sheet to owner');
       }
@@ -157,8 +154,8 @@ export class GroupUpdatesScheduler {
       autoRenewFlagged: renewal.flagged.length,
       sheetRows: sheet.rows,
       sheetPath: outPath,
-      groupSheetSend: groupMessagingEnabled && groupSheetSendEnabled(),
-      groupNightlySummary: groupMessagingEnabled && groupNightlySummaryEnabled(),
+      groupSheetSend,
+      groupNightlySummary: groupSummary,
       ownerDm: dmOwners.length
     }, 'Group updates run complete (sheet on disk for dashboard)');
 

@@ -8,6 +8,7 @@ import { responses, formatResponse, Language } from '../i18n/languageDetector';
 import { nextOccurrence } from '../utils/recurrence';
 import { parseItems, displayItems } from '../utils/orderItems';
 import { generateOrderId } from '../utils/ids';
+import { BUSINESS_TZ, cronFor, todayIST } from '../business/dates';
 import logger from '../utils/logger';
 
 export interface DailyOpsOptions {
@@ -22,11 +23,6 @@ export interface DailyOpsOptions {
   recurringTime?: string;
   /** HH:mm — when customers get "delivery today" reminders. */
   reminderTime?: string;
-}
-
-function cronFor(time: string): string {
-  const [hour, minute] = time.split(':').map(Number);
-  return `${minute} ${hour} * * *`;
 }
 
 /**
@@ -45,18 +41,17 @@ export class DailyOpsScheduler {
     const recurringTime = this.options.recurringTime || '07:00';
     const reminderTime = this.options.reminderTime || '08:30';
 
-    // The business runs on IST regardless of the host machine's clock.
     this.jobs.push(cron.schedule(cronFor(recurringTime), async () => {
       logger.info('Recurring-order materialization triggered');
       await this.runRecurringOnce();
-    }, { timezone: 'Asia/Kolkata' }));
+    }, { timezone: BUSINESS_TZ }));
 
     this.jobs.push(cron.schedule(cronFor(reminderTime), async () => {
       logger.info('Delivery reminder run triggered');
       await this.runRemindersOnce();
-    }, { timezone: 'Asia/Kolkata' }));
+    }, { timezone: BUSINESS_TZ }));
 
-    logger.info({ recurringTime, reminderTime, timezone: 'Asia/Kolkata' }, 'Daily ops scheduler started');
+    logger.info({ recurringTime, reminderTime, timezone: BUSINESS_TZ }, 'Daily ops scheduler started');
   }
 
   stop(): void {
@@ -71,8 +66,8 @@ export class DailyOpsScheduler {
    * the cycle fulfilled or was skipped for stock — a skipped cycle alerts the
    * owners instead of silently retrying and delivering late.
    */
-  async runRecurringOnce(today: string = new Date().toISOString().split('T')[0]): Promise<{ created: number; skipped: number }> {
-    const { dataStore, fulfillment, notifier, owners, ownerSender } = this.options;
+  async runRecurringOnce(today: string = todayIST()): Promise<{ created: number; skipped: number }> {
+    const { dataStore, fulfillment } = this.options;
     let created = 0;
     let skipped = 0;
 
@@ -82,6 +77,7 @@ export class DailyOpsScheduler {
     for (const sub of due) {
       const nextDate = nextOccurrence(sub.frequency, sub.day, today);
       try {
+        // Re-read per subscription: each fulfilled order decrements stock.
         const inventory = await dataStore.getAllInventory();
 
         // Every line item must be available or the whole cycle is skipped —
@@ -153,7 +149,7 @@ export class DailyOpsScheduler {
    * Remind every customer whose confirmed order is scheduled for today.
    * PENDING_PAYMENT orders are excluded — nothing ships until payment.
    */
-  async runRemindersOnce(today: string = new Date().toISOString().split('T')[0]): Promise<number> {
+  async runRemindersOnce(today: string = todayIST()): Promise<number> {
     const { dataStore, notifier } = this.options;
     const orders = await dataStore.getOrdersByDate(today);
     const toRemind = orders.filter(o => o.status === 'CONFIRMED' || o.status === 'RESCHEDULED');

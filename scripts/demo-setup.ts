@@ -31,7 +31,6 @@ async function main() {
   const db = openDb('./data/demo.db');
   const today = todayIST();
 
-  // Wipe any earlier demo rows, then seed
   db.transaction(() => {
     db.prepare(`DELETE FROM deliveries WHERE cycle_id IN (SELECT id FROM cycles WHERE subscription_id IN (SELECT id FROM subscriptions WHERE customer_id = '9999'))`).run();
     db.prepare(`DELETE FROM cycles WHERE subscription_id IN (SELECT id FROM subscriptions WHERE customer_id = '9999')`).run();
@@ -67,7 +66,7 @@ async function main() {
     }
   })();
 
-  console.log(`✅ Demo environment ready (./data/demo.db — the real DB is untouched)\n`);
+  console.log('Demo environment ready (./data/demo.db — the real DB is untouched)\n');
   console.log(`Demo customer #9999 "Demo Customer" bound to ${phone}`);
   console.log(`  Bliss ₹1450 weekly, next delivery TODAY (${today}), payment PENDING ₹1450`);
   console.log(`  Last flowers: Rajni → Sunflower → Carnation → Asiatic (premium last → seasonal next)\n`);

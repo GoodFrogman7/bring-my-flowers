@@ -23,7 +23,7 @@ export function serializeItems(items: OrderItemSpec[]): string {
  * Parse an items cell back into line items. Segments without a leading count
  * (legacy rows) get `fallbackQuantity` — the order's quantity column.
  */
-export function parseItems(itemsStr: string, fallbackQuantity: number = 0): OrderItemSpec[] {
+export function parseItems(itemsStr: string, fallbackQuantity = 0): OrderItemSpec[] {
   return itemsStr
     .split(',')
     .map(segment => segment.trim())
@@ -31,7 +31,7 @@ export function parseItems(itemsStr: string, fallbackQuantity: number = 0): Orde
     .map(segment => {
       const match = segment.match(/^(\d+)\s+(.+)$/);
       if (match) {
-        return { name: match[2].trim(), quantity: parseInt(match[1], 10) };
+        return { name: match[2], quantity: parseInt(match[1], 10) };
       }
       return { name: segment, quantity: fallbackQuantity };
     });

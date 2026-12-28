@@ -39,7 +39,6 @@ if (report.warnings.length > 0) {
 
 const active = db.prepare(`SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'ACTIVE'`).get() as { n: number };
 const hold = db.prepare(`SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'HOLD'`).get() as { n: number };
-const upcoming = db.prepare(`
-  SELECT COUNT(*) AS n FROM deliveries WHERE status = 'PLANNED'`).get() as { n: number };
+const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM deliveries WHERE status = 'PLANNED'`).get() as { n: number };
 console.log(`\nActive subscriptions: ${active.n} · On hold: ${hold.n} · Planned deliveries ahead: ${upcoming.n}`);
 console.log(`DB: ${dbPath}`);

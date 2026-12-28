@@ -1,15 +1,15 @@
 import { BusinessDb } from './db';
 import { ChatTool } from '../llm/provider';
-import { dueRows } from './delSheet';
+import { DelSheetRow, dueRows } from './delSheet';
 import { buildProcurement, loadFlowers } from './assignment';
 import { renewalsDue } from './paymentRun';
 import { findCustomersByName } from './groupUpdates';
 import { addDays } from './dates';
 
 /**
- * Read-only query tools the cloud LLM may call to answer owner questions.
- * Every tool is SELECT-only by construction — the model has no path to
- * mutate orders, subscriptions, payments, or schedules.
+ * Read-only tools the cloud LLM may call to answer owner questions. Every tool
+ * is SELECT-only, so the model has no path to mutate orders, subscriptions,
+ * payments or schedules.
  */
 
 export interface QaToolContext {
@@ -21,8 +21,8 @@ interface QaTool extends ChatTool {
   execute(context: QaToolContext, input: Record<string, unknown>): unknown;
 }
 
-function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : fallback;
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
 }
 
 function asLimit(value: unknown, fallback: number, max: number): number {
@@ -31,12 +31,32 @@ function asLimit(value: unknown, fallback: number, max: number): number {
   return Math.min(Math.floor(n), max);
 }
 
+/** Unrecognized values resolve to today. */
 function resolveDate(value: unknown, today: string): string {
   const raw = asString(value).trim().toLowerCase();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
   if (raw === 'tomorrow') return addDays(today, 1);
   if (raw === 'yesterday') return addDays(today, -1);
   return today;
+}
+
+function pendingCollectionsTotal(db: BusinessDb): number {
+  return (db.prepare(`
+    SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
+    JOIN subscriptions s ON cy.subscription_id = s.id
+    WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
+  `).get() as { total: number }).total;
+}
+
+function stagedGroupMessageCount(db: BusinessDb): number {
+  return (db.prepare(`
+    SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL
+  `).get() as { n: number }).n;
+}
+
+/** Blank collect means nothing is owed on that delivery. */
+function collectAmount(row: DelSheetRow): number {
+  return row.collect === '' ? 0 : row.collect;
 }
 
 const TOOLS: QaTool[] = [
@@ -51,8 +71,7 @@ const TOOLS: QaTool[] = [
     execute({ db, today }, input) {
       const name = asString(input.name).trim();
       if (!name) return { error: 'name is required' };
-      const matches = findCustomersByName(db, name).slice(0, 5);
-      return matches.map(customer => {
+      return findCustomersByName(db, name).map(customer => {
         const subscription = db.prepare(`
           SELECT id, package_name, pack_amount, frequency, day, day2, time_slot, status
           FROM subscriptions WHERE customer_id = ? ORDER BY id DESC LIMIT 1
@@ -95,7 +114,7 @@ const TOOLS: QaTool[] = [
         date,
         count: rows.length,
         totalRevenue: rows.reduce((sum, row) => sum + row.revenue, 0),
-        totalToCollect: rows.reduce((sum, row) => sum + (row.collect === '' ? 0 : row.collect), 0),
+        totalToCollect: rows.reduce((sum, row) => sum + collectAmount(row), 0),
         deliveries: rows.map(row => ({
           id: row.id,
           name: row.name,
@@ -104,7 +123,7 @@ const TOOLS: QaTool[] = [
           package: row.packageName,
           pack: row.pack,
           revenue: row.revenue,
-          collect: row.collect === '' ? 0 : row.collect
+          collect: collectAmount(row)
         }))
       };
     }
@@ -119,7 +138,7 @@ const TOOLS: QaTool[] = [
     },
     execute({ db }, input) {
       const limit = asLimit(input.limit, 10, 50);
-      const rows = db.prepare(`
+      const topDebtors = db.prepare(`
         SELECT c.id, c.name, c.zone, SUM(cy.collect) AS owed
         FROM cycles cy
         JOIN subscriptions s ON cy.subscription_id = s.id
@@ -127,12 +146,7 @@ const TOOLS: QaTool[] = [
         WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
         GROUP BY c.id ORDER BY owed DESC LIMIT ?
       `).all(limit) as Array<{ id: string; name: string; zone: string; owed: number }>;
-      const total = (db.prepare(`
-        SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
-        JOIN subscriptions s ON cy.subscription_id = s.id
-        WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-      `).get() as { total: number }).total;
-      return { totalPending: total, topDebtors: rows };
+      return { totalPending: pendingCollectionsTotal(db), topDebtors };
     }
   },
   {
@@ -179,10 +193,7 @@ const TOOLS: QaTool[] = [
         WHERE l.escalated = 1 AND l.resolved_at IS NULL
         ORDER BY l.id DESC LIMIT 30
       `).all() as Array<{ id: number; message_text: string; action_taken: string; created_at: string }>;
-      const staged = (db.prepare(`
-        SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL
-      `).get() as { n: number }).n;
-      return { unresolvedReviewItems: escalated, unprocessedStagedMessages: staged };
+      return { unresolvedReviewItems: escalated, unprocessedStagedMessages: stagedGroupMessageCount(db) };
     }
   },
   {
@@ -193,7 +204,10 @@ const TOOLS: QaTool[] = [
       const summarize = (date: string) => {
         const rows = dueRows(db, date);
         const byZone: Record<string, number> = {};
-        for (const row of rows) byZone[row.zone || '?'] = (byZone[row.zone || '?'] ?? 0) + 1;
+        for (const row of rows) {
+          const zone = row.zone || '?';
+          byZone[zone] = (byZone[zone] ?? 0) + 1;
+        }
         return {
           date,
           count: rows.length,
@@ -201,20 +215,12 @@ const TOOLS: QaTool[] = [
           byZone
         };
       };
-      const pendingTotal = (db.prepare(`
-        SELECT COALESCE(SUM(cy.collect), 0) AS total FROM cycles cy
-        JOIN subscriptions s ON cy.subscription_id = s.id
-        WHERE cy.payment_status = 'PENDING' AND cy.collect > 0 AND s.status = 'ACTIVE'
-      `).get() as { total: number }).total;
-      const staged = (db.prepare(`
-        SELECT COUNT(*) AS n FROM group_messages WHERE processed_at IS NULL
-      `).get() as { n: number }).n;
       return {
         today: summarize(today),
         tomorrow: summarize(addDays(today, 1)),
-        pendingCollectionsTotal: pendingTotal,
+        pendingCollectionsTotal: pendingCollectionsTotal(db),
         renewalsDue: renewalsDue(db, today).length,
-        stagedGroupUpdates: staged
+        stagedGroupUpdates: stagedGroupMessageCount(db)
       };
     }
   }
@@ -224,7 +230,7 @@ export function qaToolDefinitions(): ChatTool[] {
   return TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters }));
 }
 
-/** Run one tool call; errors become structured messages, never throws. */
+/** Run one tool call. Errors become structured messages, never throws. */
 export function executeQaTool(context: QaToolContext, name: string, input: Record<string, unknown>): string {
   const tool = TOOLS.find(candidate => candidate.name === name);
   if (!tool) return JSON.stringify({ error: `Unknown tool "${name}"` });

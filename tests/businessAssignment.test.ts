@@ -5,8 +5,7 @@ import {
   buildProcurement,
   matchFlowers,
   loadRecipes,
-  loadFlowers,
-  FlowerRow
+  loadFlowers
 } from '../src/business/assignment';
 import { createNextCycle } from '../src/business/renewal';
 import { writeDelSheetDetailed } from '../src/business/delSheet';
@@ -155,16 +154,19 @@ describe('createNextCycle', () => {
     db.prepare(`INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (1, 4, '2026-06-29', 'DELIVERED')`).run();
   }
 
+  function newCycleDates(): string[] {
+    return (db.prepare(`
+      SELECT planned_date FROM deliveries d JOIN cycles cy ON d.cycle_id = cy.id
+      WHERE cy.renewal_date = '2026-07-06' ORDER BY seq`).all() as Array<{ planned_date: string }>).map(d => d.planned_date);
+  }
+
   it('creates 4 weekly deliveries on the fixed day, payment pending', () => {
     seedSubscriber('WEEKLY');
     const result = createNextCycle(db, '100', '2026-07-06'); // a Monday
 
     expect(result.ok).toBe(true);
     expect(result.firstDelivery).toBe('2026-07-13'); // next Monday, strictly after
-    const deliveries = db.prepare(`
-      SELECT planned_date FROM deliveries d JOIN cycles cy ON d.cycle_id = cy.id
-      WHERE cy.renewal_date = '2026-07-06' ORDER BY seq`).all() as Array<{ planned_date: string }>;
-    expect(deliveries.map(d => d.planned_date)).toEqual(['2026-07-13', '2026-07-20', '2026-07-27', '2026-08-03']);
+    expect(newCycleDates()).toEqual(['2026-07-13', '2026-07-20', '2026-07-27', '2026-08-03']);
     const cycle = db.prepare(`SELECT payment_status, collect FROM cycles WHERE renewal_date = '2026-07-06'`).get() as { payment_status: string; collect: number };
     expect(cycle).toEqual({ payment_status: 'PENDING', collect: 1450 });
   });
@@ -174,13 +176,11 @@ describe('createNextCycle', () => {
     const result = createNextCycle(db, '100', '2026-07-06');
 
     expect(result.ok).toBe(true);
-    const deliveries = db.prepare(`
-      SELECT planned_date FROM deliveries d JOIN cycles cy ON d.cycle_id = cy.id
-      WHERE cy.renewal_date = '2026-07-06' ORDER BY seq`).all() as Array<{ planned_date: string }>;
-    expect(deliveries).toHaveLength(8);
-    expect(deliveries[0].planned_date).toBe('2026-07-13'); // Monday
-    expect(deliveries[1].planned_date).toBe('2026-07-16'); // +3 days (Thursday)
-    expect(deliveries[2].planned_date).toBe('2026-07-20'); // next Monday
+    const dates = newCycleDates();
+    expect(dates).toHaveLength(8);
+    expect(dates[0]).toBe('2026-07-13');
+    expect(dates[1]).toBe('2026-07-16'); // paired visit is +3 days (Thursday), not the next Monday
+    expect(dates[2]).toBe('2026-07-20');
   });
 
   it('refuses to stack cycles while deliveries remain planned', () => {

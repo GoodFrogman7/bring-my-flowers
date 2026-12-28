@@ -8,9 +8,8 @@
  *    of the owner's 06-July delivery sheet
  *  - SEASONAL/PREMIUM class: the official pack card (docs/assets/pack-card.jpeg)
  *
- * Costs move with the market ("you can't predict — demand and supply", the
- * owner). These are point-in-time values; the multi-year price-history sheet
- * (still awaited) will feed flower_price_history for real procurement math.
+ * Costs are point-in-time values and move with the market. The owner's
+ * multi-year price-history sheet is meant to feed flower_price_history.
  */
 import { openDb } from '../src/business/db';
 

@@ -42,37 +42,55 @@ export interface ServerComponents {
   payment?: PaymentComponents;
 }
 
+/** Set by bodyParser.json so signatures are checked over the exact bytes received. */
+type RawBodyRequest = express.Request & { rawBody?: Buffer };
+
+const VOICE_GREETINGS = {
+  en: 'Welcome to Bring My Flowers. Please tell us your order after the beep.',
+  ar: 'مرحبا بكم في برينغ ماي فلاورز. يرجى إخبارنا بطلبك بعد الصفارة.',
+  hi: 'ब्रिंग माई फ्लावर्स में आपका स्वागत है। बीप के बाद अपना ऑर्डर बताएं।',
+  ur: 'برنگ مائی فلاورز میں خوش آمدید۔ بیپ کے بعد اپنا آرڈر بتائیں۔'
+};
+
+/** Bare digits from a Twilio `From` value such as "tel:+919999999999". */
+function callerNumber(from: string): string {
+  return from.replace('tel:', '').replace('+', '');
+}
+
+function twiml(verbs: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n${verbs}\n</Response>`;
+}
+
 /**
- * Webhook server for API-based WhatsApp modes. Voice and payment routes appear
- * only when their components are supplied (enhanced mode).
+ * Webhook server for API-based WhatsApp modes. Voice and payment routes are
+ * mounted only when their components are supplied (enhanced mode).
  */
-export function createServer(components: ServerComponents, port: number = 3000) {
+export function createServer(components: ServerComponents, port = 3000) {
   const app = express();
 
-  // Behind ngrok/reverse proxies so req.protocol reflects the public URL
+  // Behind ngrok/reverse proxies so req.protocol reflects the public URL.
   app.enable('trust proxy');
 
   app.use(bodyParser.urlencoded({ extended: false }));
-  // Keep the raw bytes: Razorpay signs the exact payload it sent, and
-  // re-serializing req.body does not reproduce it byte-for-byte.
+  // Razorpay signs the exact bytes it sent, and re-serializing req.body does
+  // not reproduce them, so the raw buffer is kept alongside the parsed body.
   app.use(bodyParser.json({
     verify: (req, _res, buf) => {
-      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      (req as RawBodyRequest).rawBody = buf;
     }
   }));
 
   const { messageHandler, twilioAuthToken, cloudApi, voice, payment } = components;
 
-  const validateTwilio = twilioAuthToken
+  if (!twilioAuthToken) {
+    logger.warn('No Twilio auth token supplied — webhook signature validation is OFF');
+  }
+  const validateTwilio: express.RequestHandler = twilioAuthToken
     ? twilioSignatureValidator(twilioAuthToken)
-    : (() => {
-        logger.warn('No Twilio auth token supplied — webhook signature validation is OFF');
-        return ((_req, _res, next) => next()) as express.RequestHandler;
-      })();
+    : (_req, _res, next) => next();
 
-  // WhatsApp text message webhook. All messages go through intent
-  // classification in MessageHandler — no keyword pre-routing, which used to
-  // send "I want to cancel my order" into the order/payment flow.
+  // All text goes through intent classification in MessageHandler; there is no
+  // keyword pre-routing in front of it.
   app.post('/webhook/whatsapp', validateTwilio, async (req, res) => {
     try {
       const from = req.body.From || '';
@@ -80,9 +98,7 @@ export function createServer(components: ServerComponents, port: number = 3000) 
 
       logger.info({ from, body }, 'Received WhatsApp message via webhook');
 
-      const phoneNumber = from.replace('whatsapp:', '');
-
-      await messageHandler.handleMessage(phoneNumber, body);
+      await messageHandler.handleMessage(from.replace('whatsapp:', ''), body);
 
       res.status(200).send('OK');
     } catch (error) {
@@ -94,7 +110,7 @@ export function createServer(components: ServerComponents, port: number = 3000) 
   if (cloudApi) {
     const validateCloudSignature: express.RequestHandler = (req, res, next) => {
       const signature = req.header('x-hub-signature-256');
-      const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+      const rawBody = (req as RawBodyRequest).rawBody;
       if (!signature?.startsWith('sha256=') || !rawBody) {
         logger.warn('Cloud API webhook missing signature or raw body');
         return res.status(403).send('Invalid signature');
@@ -150,70 +166,45 @@ export function createServer(components: ServerComponents, port: number = 3000) 
   }
 
   if (voice) {
-    // Voice call webhook
     app.post('/webhook/voice', validateTwilio, async (req, res) => {
       try {
         logger.info({ body: req.body }, 'Received voice call');
 
-        // Get caller info
-        const from = req.body.From || '';
-        const phoneNumber = from.replace('tel:', '').replace('+', '');
+        const phoneNumber = callerNumber(req.body.From || '');
 
-        // Check if caller has previous orders to detect language
+        // Reuse the language of this caller's existing order; default to English.
         const previousOrders = await voice.dataStore.getAllOrders();
-        const customerOrder = previousOrders.find(o =>
-          o.customer_phone.includes(phoneNumber)
-        );
+        const customerOrder = previousOrders.find(o => o.customer_phone.includes(phoneNumber));
         const detectedLang = customerOrder?.language || 'en';
 
-        // Return TwiML to record the call
-        const responses = {
-          en: 'Welcome to Bring My Flowers. Please tell us your order after the beep.',
-          ar: 'مرحبا بكم في برينغ ماي فلاورز. يرجى إخبارنا بطلبك بعد الصفارة.',
-          hi: 'ब्रिंग माई फ्लावर्स में आपका स्वागत है। बीप के बाद अपना ऑर्डर बताएं।',
-          ur: 'برنگ مائی فلاورز میں خوش آمدید۔ بیپ کے بعد اپنا آرڈر بتائیں۔'
-        };
+        const greeting = VOICE_GREETINGS[detectedLang as keyof typeof VOICE_GREETINGS] || VOICE_GREETINGS.en;
+        const sayLanguage = detectedLang === 'ar' ? 'arb' : detectedLang === 'hi' ? 'hi-IN' : 'en-IN';
+        const say = `<Say voice="Polly.Aditi" language="${sayLanguage}">${greeting}</Say>`;
+        const record = '<Record maxLength="60" transcribe="false" action="/webhook/voice/recording" playBeep="true"/>';
 
-        const greeting = responses[detectedLang as keyof typeof responses] || responses.en;
-
-        const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say voice="Polly.Aditi" language="${detectedLang === 'ar' ? 'arb' : detectedLang === 'hi' ? 'hi-IN' : 'en-IN'}">${greeting}</Say>
-  <Record maxLength="60" transcribe="false" action="/webhook/voice/recording" playBeep="true"/>
-</Response>`;
-
-        res.type('text/xml').send(twiml);
+        res.type('text/xml').send(twiml(`  ${say}\n  ${record}`));
       } catch (error) {
         logger.error({ error }, 'Error processing voice webhook');
         res.status(500).send('Error');
       }
     });
 
-    // Voice recording processing
     app.post('/webhook/voice/recording', validateTwilio, async (req, res) => {
       try {
         const recordingUrl = req.body.RecordingUrl;
-        const from = req.body.From || '';
-        const phoneNumber = from.replace('tel:', '').replace('+', '');
+        const phoneNumber = callerNumber(req.body.From || '');
 
         logger.info({ recording_url: recordingUrl, from: phoneNumber }, 'Processing voice recording');
 
-        // Transcribe the recording
         const transcription = await voice.transcriber.transcribeFromUrl(recordingUrl);
-
         logger.info({ transcription }, 'Voice transcribed');
 
-        // Process like any text message — classification decides the intent
+        // Classified like any text message.
         await messageHandler.handleMessage(phoneNumber, transcription.text);
 
-        // Thank the caller
-        const twiml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Say voice="Polly.Aditi">Thank you. We'll send you a confirmation via WhatsApp shortly.</Say>
-  <Hangup/>
-</Response>`;
-
-        res.type('text/xml').send(twiml);
+        res.type('text/xml').send(twiml(
+          '  <Say voice="Polly.Aditi">Thank you. We\'ll send you a confirmation via WhatsApp shortly.</Say>\n  <Hangup/>'
+        ));
       } catch (error) {
         logger.error({ error }, 'Error processing voice recording');
         res.status(500).send('Error');
@@ -222,15 +213,15 @@ export function createServer(components: ServerComponents, port: number = 3000) 
   }
 
   if (payment) {
-    // Razorpay payment webhook
+    const findOrder = async (orderId: string) =>
+      (await payment.dataStore.getAllOrders()).find(o => o.order_id === orderId);
+
     app.post('/webhook/payment', async (req, res) => {
       try {
         const signature = req.headers['x-razorpay-signature'] as string;
-        const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+        const rawBody = (req as RawBodyRequest).rawBody;
 
-        // Verify signature over the exact bytes Razorpay sent
         const isValid = rawBody && payment.razorpayClient.verifyWebhookSignature(rawBody, signature);
-
         if (!isValid) {
           logger.error('Invalid Razorpay webhook signature');
           return res.status(400).send('Invalid signature');
@@ -249,33 +240,24 @@ export function createServer(components: ServerComponents, port: number = 3000) 
 
         if (event === 'payment_link.paid') {
           const paymentId = paymentEntity.payments?.[0]?.payment_id;
-
-          // Update order payment status
           await payment.dataStore.updateOrderPayment(orderId, paymentId || '');
           await payment.dataStore.updateOrderStatus(orderId, 'CONFIRMED');
 
-          // Get order details
-          const orders = await payment.dataStore.getAllOrders();
-          const order = orders.find(o => o.order_id === orderId);
-
+          const order = await findOrder(orderId);
           if (order) {
-            // Create calendar event
-            const delivery = {
+            await payment.calendarManager.createDeliveryEvent(order, {
               scheduled_date: order.date,
               delivery_boy: order.delivery_boy
-            };
-            await payment.calendarManager.createDeliveryEvent(order, delivery);
-
-            // Send confirmation
-            const confirmationMessage = `✅ Payment received!\n\nOrder ${orderId} confirmed.\nDelivery: ${order.date}\nTotal: ₹${order.amount}\n\nThank you! 🌸`;
-            await payment.whatsappBot.sendMessage(order.customer_phone, confirmationMessage);
-
+            });
+            await payment.whatsappBot.sendMessage(
+              order.customer_phone,
+              `✅ Payment received!\n\nOrder ${orderId} confirmed.\nDelivery: ${order.date}\nTotal: ₹${order.amount}\n\nThank you! 🌸`
+            );
             logger.info({ order_id: orderId }, 'Order confirmed after payment');
           }
         } else if (event === 'payment_link.expired' || event === 'payment_link.cancelled') {
-          // Abandoned link: release the reserved stock and cancel the order
-          const orders = await payment.dataStore.getAllOrders();
-          const order = orders.find(o => o.order_id === orderId);
+          // Abandoned link: cancel the order and return its reserved stock.
+          const order = await findOrder(orderId);
 
           if (order && order.status === 'PENDING_PAYMENT') {
             await payment.dataStore.updateOrderStatus(
@@ -305,8 +287,7 @@ export function createServer(components: ServerComponents, port: number = 3000) 
     });
   }
 
-  // Health check endpoint
-  app.get('/health', (req, res) => {
+  app.get('/health', (_req, res) => {
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
@@ -320,12 +301,13 @@ export function createServer(components: ServerComponents, port: number = 3000) 
 
   const server = app.listen(port, () => {
     const actualPort = (server.address() as { port: number }).port;
+    const base = `http://localhost:${actualPort}`;
     logger.info({ port: actualPort }, 'Webhook server started');
-    console.log(`\n🌐 Webhook server running on http://localhost:${actualPort}`);
-    console.log(`📱 WhatsApp webhook: http://localhost:${actualPort}/webhook/whatsapp`);
-    if (cloudApi) console.log(`📱 Cloud API webhook: http://localhost:${actualPort}/webhook/whatsapp/cloud`);
-    if (voice) console.log(`🎤 Voice webhook: http://localhost:${actualPort}/webhook/voice`);
-    if (payment) console.log(`💳 Payment webhook: http://localhost:${actualPort}/webhook/payment`);
+    console.log(`\nWebhook server running on ${base}`);
+    console.log(`  WhatsApp: ${base}/webhook/whatsapp`);
+    if (cloudApi) console.log(`  Cloud API: ${base}/webhook/whatsapp/cloud`);
+    if (voice) console.log(`  Voice: ${base}/webhook/voice`);
+    if (payment) console.log(`  Payment: ${base}/webhook/payment`);
     console.log('');
   });
 

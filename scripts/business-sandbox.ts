@@ -1,3 +1,10 @@
+/**
+ * Business-mode sandbox: copies the production DB to a separate file and runs
+ * commands against the copy. Production is opened read-only.
+ *
+ *   npx ts-node scripts/business-sandbox.ts            # interactive
+ *   npx ts-node scripts/business-sandbox.ts --smoke    # automated safety check, in memory (no production copy)
+ */
 import 'dotenv/config';
 import Database from 'better-sqlite3';
 import * as fs from 'fs';

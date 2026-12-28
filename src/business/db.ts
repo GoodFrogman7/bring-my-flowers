@@ -3,11 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * The business datastore. Replaces the 10GB Master workbook as the source of
- * truth; the team's sheets (Master view, daily delivery sheet, feedback) are
- * GENERATED from here — the sheet remains the UI, the DB holds the facts.
+ * The business datastore. It is the source of truth; the owner's sheets (Master
+ * view, delivery sheet, feedback) are generated from it. See docs/BUSINESS.md.
  *
- * Model (see docs/BUSINESS.md):
  *   customers ─ subscriptions ─ cycles ─ deliveries
  *   one_time_orders (B-prefix bouquets) ─ deliveries
  *   restrictions (per customer), flowers + price history (procurement)
@@ -91,7 +89,7 @@ CREATE TABLE IF NOT EXISTS one_time_orders (
   address TEXT NOT NULL DEFAULT '',
   zone TEXT NOT NULL DEFAULT '',
   date TEXT NOT NULL DEFAULT '',              -- booking date, as the owner's Master records it
-  delivery_date TEXT NOT NULL DEFAULT '',     -- day the flowers actually go out (usually date + 1)
+  delivery_date TEXT NOT NULL DEFAULT '',     -- day the flowers go out (usually date + 1)
   time_slot TEXT NOT NULL DEFAULT '',
   amount REAL NOT NULL DEFAULT 0,
   description TEXT NOT NULL DEFAULT '',
@@ -101,8 +99,8 @@ CREATE TABLE IF NOT EXISTS one_time_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_one_time_date ON one_time_orders(date);
 
--- What actually went out, imported from the daily Feedback sheets. This is
--- the history behind the "never repeat the customer's last 5 flowers" rule.
+-- What actually went out, from the daily Feedback sheets. Backs the
+-- "never repeat the customer's last 5 flowers" rule.
 CREATE TABLE IF NOT EXISTS delivery_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   customer_id TEXT NOT NULL,          -- subscriber ID or B-prefix bouquet ID
@@ -126,7 +124,7 @@ CREATE TABLE IF NOT EXISTS flowers (
 );
 
 -- Per-pack composition from the official card (docs/assets/pack-card.jpeg).
--- Keyed by package name: pack amounts collide (Corporate is also 4750).
+-- Keyed by package name because pack amounts collide (Corporate is also 4750).
 -- premium_spec JSON: {"mode":"pick_one"|"combine","groups":[{"flowers":[…],"stems":N},…]}
 CREATE TABLE IF NOT EXISTS pack_recipes (
   package_name TEXT PRIMARY KEY,      -- lowercase
@@ -141,9 +139,8 @@ CREATE TABLE IF NOT EXISTS flower_price_history (
   PRIMARY KEY (flower, date)
 );
 
--- Staging log: every message from the whitelisted "Updates" WhatsApp group,
--- written the instant it arrives so nothing is lost if the bot restarts
--- before the nightly job processes it.
+-- Staging log for the whitelisted "Updates" WhatsApp group. Each message is
+-- written on arrival so nothing is lost if the bot restarts before the nightly job.
 CREATE TABLE IF NOT EXISTS group_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   participant TEXT NOT NULL DEFAULT '',
@@ -155,8 +152,7 @@ CREATE TABLE IF NOT EXISTS group_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_group_messages_unprocessed ON group_messages(processed_at);
 
--- Append-only audit trail for every group_messages row the nightly job acts
--- on, so a week of auto-applied actions can be reviewed for misfires.
+-- Append-only audit trail of automated actions, so a week of them can be reviewed for misfires.
 CREATE TABLE IF NOT EXISTS group_update_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   message_id INTEGER NOT NULL REFERENCES group_messages(id),
@@ -186,21 +182,18 @@ CREATE TABLE IF NOT EXISTS group_corrections (
 
 /** Additive migrations for databases created before a column existed. */
 const MIGRATIONS = [
-  // SEASONAL | PREMIUM — from the official pack card (docs/assets/pack-card.jpeg)
   `ALTER TABLE flowers ADD COLUMN class TEXT NOT NULL DEFAULT 'SEASONAL'`,
   `ALTER TABLE group_messages ADD COLUMN external_message_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE group_messages ADD COLUMN reply_to_external_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE group_update_log ADD COLUMN resolved_at TEXT`,
   `ALTER TABLE group_update_log ADD COLUMN escalation_reason TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE one_time_orders ADD COLUMN delivery_date TEXT NOT NULL DEFAULT ''`,
-  // Index lives here, not in SCHEMA, so it never runs before the column exists.
+  // Must run after the column above exists, so it can't live in SCHEMA.
   `CREATE INDEX IF NOT EXISTS idx_one_time_delivery_date ON one_time_orders(delivery_date)`
 ];
 
 export function openDb(filePath: string): Database.Database {
-  if (filePath !== ':memory:') {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  }
+  if (filePath !== ':memory:') fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const db = new Database(filePath);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -209,10 +202,46 @@ export function openDb(filePath: string): Database.Database {
     try {
       db.exec(migration);
     } catch {
-      // column already exists
+      // Already applied (SQLite has no ADD COLUMN IF NOT EXISTS).
     }
   }
+  runVersionedMigrations(db);
   return db;
 }
 
+/**
+ * Data migrations that must run exactly once, tracked in PRAGMA user_version.
+ * Index i brings the database to version i + 1.
+ */
+const VERSIONED_MIGRATIONS = [
+  // Group-posted orders used to store the delivery date as the booking date.
+  // They were always posted ahead of the day, so book them the day before;
+  // otherwise the same-day rule in dueRows() would drop them from the sheet.
+  `UPDATE one_time_orders SET date = date(delivery_date, '-1 day')
+   WHERE id LIKE 'GU-%' AND delivery_date <> '' AND date = delivery_date`
+];
+
+function runVersionedMigrations(db: Database.Database): void {
+  const version = db.pragma('user_version', { simple: true }) as number;
+  for (let i = version; i < VERSIONED_MIGRATIONS.length; i++) {
+    db.transaction(() => {
+      db.exec(VERSIONED_MIGRATIONS[i]);
+      db.pragma(`user_version = ${i + 1}`);
+    })();
+  }
+}
+
 export type BusinessDb = Database.Database;
+
+/** Each customer's restricted flowers as one display string, e.g. "GULDAWARI n BOP". */
+export function restrictionsByCustomer(db: BusinessDb): Map<string, string> {
+  const rows = db.prepare(`SELECT customer_id, flower FROM restrictions ORDER BY customer_id, flower`)
+    .all() as Array<{ customer_id: string; flower: string }>;
+  const flowersByCustomer = new Map<string, string[]>();
+  for (const row of rows) {
+    const flowers = flowersByCustomer.get(row.customer_id) ?? [];
+    flowers.push(row.flower);
+    flowersByCustomer.set(row.customer_id, flowers);
+  }
+  return new Map([...flowersByCustomer].map(([customerId, flowers]): [string, string] => [customerId, flowers.join(' n ')]));
+}

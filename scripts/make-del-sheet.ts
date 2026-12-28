@@ -18,6 +18,6 @@ const result = writeDelSheetDetailed(db, date, out);
 console.log(`${result.rows} deliveries for ${date} → ${out}`);
 console.log(`Auto-assigned: ${result.autoAssigned} · manual: ${result.manual.length}`);
 for (const entry of result.manual.slice(0, 15)) {
-  console.log(`  ✍️ #${entry.id} ${entry.name} — ${entry.reason}`);
+  console.log(`  #${entry.id} ${entry.name} — ${entry.reason}`);
 }
 if (result.manual.length > 15) console.log(`  …and ${result.manual.length - 15} more`);

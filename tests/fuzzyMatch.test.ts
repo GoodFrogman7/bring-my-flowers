@@ -4,6 +4,10 @@ import { findBestFlowerMatch, areFlowerNamesSimilar } from '../src/utils/fuzzyMa
 const INVENTORY = ['Roses', 'Lilies', 'Tulips', 'Orchids'];
 
 describe('findBestFlowerMatch', () => {
+  it('matches nothing for a blank term', () => {
+    expect(findBestFlowerMatch('   ', ['Roses', 'Lilies'])).toBeNull();
+  });
+
   it('matches exact names case-insensitively with full confidence', () => {
     expect(findBestFlowerMatch('roses', INVENTORY)).toEqual({ match: 'Roses', confidence: 1.0 });
   });

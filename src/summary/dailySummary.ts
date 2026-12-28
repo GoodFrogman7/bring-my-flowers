@@ -4,7 +4,8 @@ import { DataStore } from '../data/dataStore';
 import { MessageSender } from '../bot/messageSender';
 import { parseItems } from '../utils/orderItems';
 import logger from '../utils/logger';
-import { DailySummary } from '../types';
+import { DailySummary, InventoryItem, Order } from '../types';
+import { BUSINESS_TZ, todayIST } from '../business/dates';
 
 export class DailySummaryGenerator {
   private ollamaClient: OllamaClient;
@@ -29,19 +30,15 @@ export class DailySummaryGenerator {
   }
 
   start(): void {
-    // Parse time (HH:mm format)
     const [hour, minute] = this.summaryTime.split(':').map(Number);
-    
-    // Schedule cron job: minute hour * * *
     const cronExpression = `${minute} ${hour} * * *`;
-    
-    // The business runs on IST regardless of the host machine's clock.
+
     this.cronJob = cron.schedule(cronExpression, async () => {
       logger.info('Daily summary cron job triggered');
       await this.generateAndSendSummary();
-    }, { timezone: 'Asia/Kolkata' });
+    }, { timezone: BUSINESS_TZ });
 
-    logger.info({ schedule: cronExpression, time: this.summaryTime, timezone: 'Asia/Kolkata' }, 'Daily summary scheduler started');
+    logger.info({ schedule: cronExpression, time: this.summaryTime, timezone: BUSINESS_TZ }, 'Daily summary scheduler started');
   }
 
   stop(): void {
@@ -52,65 +49,28 @@ export class DailySummaryGenerator {
   }
 
   async generateAndSendSummary(date?: string): Promise<DailySummary | null> {
+    const targetDate = date || todayIST();
     try {
-      const targetDate = date || new Date().toISOString().split('T')[0];
       logger.info({ date: targetDate }, 'Generating daily summary');
 
-      // Get all orders for the date
-      const allOrders = await this.excelManager.getAllOrders();
-      const dayOrders = allOrders.filter(order => order.date === targetDate);
-
+      const dayOrders = (await this.excelManager.getAllOrders()).filter(order => order.date === targetDate);
       if (dayOrders.length === 0) {
         logger.info({ date: targetDate }, 'No orders for this date');
         await this.sendNoOrdersMessage(targetDate);
         return null;
       }
 
-      // Calculate metrics
+      const delivered = dayOrders.filter(o => o.status === 'DELIVERED');
       const totalOrders = dayOrders.length;
-      const deliveredOrders = dayOrders.filter(o => o.status === 'DELIVERED').length;
+      const deliveredOrders = delivered.length;
       const canceledOrders = dayOrders.filter(o => o.status === 'CANCELED').length;
-      
-      const totalRevenue = dayOrders
-        .filter(o => o.status === 'DELIVERED')
-        .reduce((sum, order) => sum + order.amount, 0);
+      const totalRevenue = delivered.reduce((sum, order) => sum + order.amount, 0);
 
-      // Calculate costs based on inventory used
       const inventory = await this.excelManager.getAllInventory();
-      const inventoryMap = new Map(inventory.map(item => [item.item_name.toLowerCase(), item]));
-
-      let totalCosts = 0;
-      const inventoryUsed: Array<{ item: string; quantity: number }> = [];
-      const inventoryUsageMap = new Map<string, number>();
-
-      // Track inventory usage per line item
-      for (const order of dayOrders.filter(o => o.status === 'DELIVERED')) {
-        for (const item of parseItems(order.items, order.quantity)) {
-          const key = item.name.toLowerCase();
-          inventoryUsageMap.set(key, (inventoryUsageMap.get(key) || 0) + item.quantity);
-
-          const inventoryItem = inventoryMap.get(key);
-          if (inventoryItem) {
-            totalCosts += inventoryItem.cost_price * item.quantity;
-          }
-        }
-      }
-
-      // Build inventory used array
-      for (const [itemName, quantity] of inventoryUsageMap) {
-        inventoryUsed.push({ item: itemName, quantity });
-      }
-
-      // Get remaining inventory
-      const inventoryRemaining = inventory.map(item => ({
-        item: item.item_name,
-        quantity: item.quantity
-      }));
-
+      const { totalCosts, inventoryUsed } = this.inventoryUsage(delivered, inventory);
       const profit = totalRevenue - totalCosts;
 
-      // Generate summary using Ollama
-      const summaryData = {
+      const summaryData: Omit<DailySummary, 'report'> = {
         date: targetDate,
         totalOrders,
         deliveredOrders,
@@ -119,12 +79,11 @@ export class DailySummaryGenerator {
         totalCosts,
         profit,
         inventoryUsed,
-        inventoryRemaining
+        inventoryRemaining: inventory.map(item => ({ item: item.item_name, quantity: item.quantity }))
       };
 
       const report = await this.ollamaClient.generateDailySummary(summaryData);
 
-      // Save to daily logs
       await this.excelManager.addDailyLog({
         date: targetDate,
         total_orders: totalOrders,
@@ -132,28 +91,40 @@ export class DailySummaryGenerator {
         canceled_orders: canceledOrders,
         total_sales: totalRevenue,
         total_costs: totalCosts,
-        profit: profit,
+        profit,
         notes: report
       });
 
-      // Send to owners
       await this.sendSummaryToOwners(report);
-
       logger.info({ date: targetDate, profit }, 'Daily summary generated and sent');
 
-      return {
-        ...summaryData,
-        report
-      };
+      return { ...summaryData, report };
     } catch (error) {
       logger.error({ error }, 'Failed to generate daily summary');
-      
-      // Notify owners of the error
-      const errorMessage = "⚠️ Daily Summary Error\n\nThere was an error generating today's business summary. Please check the logs or Excel file manually.";
-      await this.sendSummaryToOwners(errorMessage);
-      
+      await this.sendSummaryToOwners("⚠️ Daily Summary Error\n\nThere was an error generating today's business summary. Please check the logs or Excel file manually.");
       return null;
     }
+  }
+
+  // Cost of the delivered orders, and units used per flower, priced at each
+  // inventory item's cost_price.
+  private inventoryUsage(delivered: Order[], inventory: InventoryItem[]) {
+    const itemsByName = new Map(inventory.map(item => [item.item_name.toLowerCase(), item]));
+    const usage = new Map<string, number>();
+    let totalCosts = 0;
+
+    for (const order of delivered) {
+      for (const item of parseItems(order.items, order.quantity)) {
+        const key = item.name.toLowerCase();
+        usage.set(key, (usage.get(key) || 0) + item.quantity);
+
+        const inventoryItem = itemsByName.get(key);
+        if (inventoryItem) totalCosts += inventoryItem.cost_price * item.quantity;
+      }
+    }
+
+    const inventoryUsed = Array.from(usage, ([item, quantity]) => ({ item, quantity }));
+    return { totalCosts, inventoryUsed };
   }
 
   private async sendSummaryToOwners(message: string): Promise<void> {
@@ -166,7 +137,7 @@ export class DailySummaryGenerator {
       try {
         await this.bot.sendMessage(ownerNumber, message);
         logger.info({ owner: ownerNumber }, 'Daily summary sent to owner');
-        
+
         // Small delay to avoid rate limiting
         await new Promise(resolve => setTimeout(resolve, 1000));
       } catch (error) {
@@ -185,16 +156,9 @@ This might be a holiday, weekend, or a slow business day. Check the calendar for
     await this.sendSummaryToOwners(message);
   }
 
-  // Manual trigger for testing
+  // Invoked by the owner console's "summary" command.
   async generateNow(): Promise<DailySummary | null> {
     logger.info('Manual daily summary generation triggered');
-    return await this.generateAndSendSummary();
-  }
-
-  // Generate for specific past date
-  async generateForDate(date: string): Promise<DailySummary | null> {
-    logger.info({ date }, 'Generating summary for specific date');
-    return await this.generateAndSendSummary(date);
+    return this.generateAndSendSummary();
   }
 }
-
