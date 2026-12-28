@@ -1,18 +1,12 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import * as XLSX from 'xlsx';
 import { BusinessDb } from './db';
 import { deliveryStatusString, PaymentStatus } from './parse';
 import { assignFlowers, buildProcurement, loadRecipes, loadFlowers, AssignedItem } from './assignment';
 import logger from '../utils/logger';
 
-/**
- * Generate the daily delivery sheet in the owner's exact format: same 30
- * columns his team works with today, including the five "Pre Flowers"
- * lookback columns (what the customer received on their last 5 deliveries,
- * from delivery_log). Flower 1-3/Stick assignment stays manual for now
- * (Phase C automates it); the exporter leaves those columns empty exactly
- * where the owner fills them in.
- */
-
+// Match the team workbook's column order, including the five prior deliveries.
 export const DEL_SHEET_HEADERS = [
   'ID', 'Name', 'Ph. Number', 'Address', 'Zone', 'Day', 'Time Slot', 'Pack', 'Revenue',
   ' Type', 'Remarks', 'Flower Restriction', 'Extra Instruction', 'Final Number of Delivery',
@@ -205,6 +199,7 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
   ];
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(procurementGrid), 'Procurement');
 
+  mkdirSync(dirname(outPath), { recursive: true });
   XLSX.writeFile(workbook, outPath);
   const autoAssigned = rows.length - manual.length;
   logger.info({ date, rows: rows.length, autoAssigned, manual: manual.length, outPath }, 'Delivery sheet generated');

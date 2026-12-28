@@ -1,3 +1,4 @@
+import { useSheetOutput } from './sheetOutput';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as http from 'http';
 import { AddressInfo } from 'net';
@@ -6,6 +7,7 @@ import { insertGroupMessage, processGroupMessages } from '../src/business/groupU
 import { startDashboard } from '../src/dashboard/dashboard';
 import { GroupUpdatesScheduler } from '../src/scheduler/groupUpdates';
 
+const sheetDir = useSheetOutput();
 const TODAY = '2026-07-14';
 
 let db: BusinessDb;
@@ -32,8 +34,9 @@ beforeEach(async () => {
               VALUES (1, 1, 4, 1950, 487.5, 'PENDING', 1950)`).run();
   db.prepare(`INSERT INTO deliveries (cycle_id, seq, planned_date, status) VALUES (1, 1, ?, 'PLANNED')`).run(TODAY);
 
-  const scheduler = new GroupUpdatesScheduler({ db, delSheetDir: './data', today: () => TODAY });
+  const scheduler = new GroupUpdatesScheduler({ db, delSheetDir: sheetDir(), today: () => TODAY });
   server = startDashboard({
+    delSheetDir: sheetDir(),
     db,
     answer: async question => `echo: ${question}`,
     port: 0, // ephemeral
