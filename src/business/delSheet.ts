@@ -1,3 +1,4 @@
+import { sheetWarnings } from './sheetWarnings';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as XLSX from 'xlsx';
@@ -55,7 +56,18 @@ export function plannedRows(db: BusinessDb, date: string) {
   return buildDueRows(db,date,new Map(),[],true);
 }
 
-function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRecipe>, flowers: FlowerRow[], plannedOnly=false): DelSheetRow[] {
+/**
+ * Reconstruct old calendar entries from an imported Master in a scratch DB.
+ * Past cells are tagged DELIVERED on import, which does not prove fulfilment.
+ * A later HOLD or closure must not erase those cells from historical comparisons.
+ * Never use this view for dispatch or to authorize a payment.
+ */
+export function importedHistory(db: BusinessDb, date: string, asOf: string): DelSheetRow[] {
+  if (date >= asOf) throw new Error('History requires a date before the snapshot cutoff.');
+  return buildDueRows(db, date, new Map(), [], false, true);
+}
+
+function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRecipe>, flowers: FlowerRow[], plannedOnly=false, historical=false): DelSheetRow[] {
   // Read-only owner lookups can use a pre-migration database. New review tables
   // are optional here; the comparator/assistant must never migrate that source.
   const tableExists = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -67,18 +79,19 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     id: string; name: string; phones: string; address: string; zone: string;
     day: string; time_slot: string; pack_amount: number; per_delivery_revenue: number;
     package_name: string; remarks: string; extra_instruction: string;
-    seq: number; payment_status: PaymentStatus; collect: number; subscription_id: number;
+    seq: number; payment_status: PaymentStatus; collect: number; subscription_id: number; automatic: number;
   }
   const subscriptionRows = db.prepare(`
     SELECT c.id, c.name, c.phones, c.address, c.zone,
            s.day, s.time_slot, cy.pack_amount, cy.per_delivery_revenue,
            s.package_name, c.remarks, c.extra_instruction,
-           d.seq, cy.payment_status, cy.collect, s.id AS subscription_id
+           d.seq, cy.payment_status, cy.collect, s.id AS subscription_id,
+           (cy.remarks='Auto-created on renewal') AS automatic
     FROM deliveries d
     JOIN cycles cy ON d.cycle_id = cy.id
     JOIN subscriptions s ON cy.subscription_id = s.id
     JOIN customers c ON s.customer_id = c.id
-    WHERE s.status = 'ACTIVE'
+    WHERE ${historical ? "d.status = 'DELIVERED' AND cy.source_row IS NOT NULL" : "s.status = 'ACTIVE'"}
       AND ${plannedOnly ? "d.status = 'PLANNED'" : "d.status IN ('PLANNED', 'DELIVERED')"}
       AND COALESCE(NULLIF(d.changed_date, ''), d.planned_date) = ?
       ${hasHolds ? `AND (d.status='DELIVERED' OR NOT EXISTS (
@@ -121,9 +134,11 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
       remarks: sub.remarks,
       restriction,
       extraInstruction: sub.extra_instruction,
-      statusString: deliveryStatusString(sub.seq, pending, sub.payment_status, sub.collect),
+      statusString: sub.automatic && sub.payment_status === 'PENDING'
+        ? 'Renewal estimate only. Verify payment with owner before dispatch.'
+        : deliveryStatusString(sub.seq, pending, sub.payment_status, sub.collect),
       preFlowers,
-      collect: sub.payment_status === 'PENDING' && sub.collect > 0 ? sub.collect : '',
+      collect: !sub.automatic && sub.payment_status === 'PENDING' && sub.collect > 0 ? sub.collect : '',
       assigned: assignment.items,
       manualReason: assignment.manualReason
     };
@@ -145,8 +160,8 @@ function buildDueRows(db: BusinessDb, date: string, recipes: Map<string, PackRec
     WHERE COALESCE(NULLIF(o.delivery_date, ''), o.date) = ?
       ${plannedOnly ? "AND o.payment_status <> 'CANCELLED' AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.one_time_order_id=o.id AND d.status<>'PLANNED')" : ''}
       -- Booked and delivered the same day: it goes out ad hoc, never via the
-      -- legacy sheet. Explicitly reviewed new orders must remain visible today.
-      AND (o.delivery_date = '' OR o.delivery_date <> o.date ${hasReviewedOrders ? 'OR r.order_id IS NOT NULL' : ''})
+      -- legacy sheet. Dated staff instructions and reviewed orders remain visible.
+      AND (o.delivery_date = '' OR o.delivery_date <> o.date OR o.id LIKE 'GU-%' ${hasReviewedOrders ? 'OR r.order_id IS NOT NULL' : ''})
       ${hasCancellations ? 'AND NOT EXISTS (SELECT 1 FROM assisted_order_cancellations x WHERE x.order_id=o.id)' : ''}
     ORDER BY o.zone, o.customer_name
   `).all(date) as OneTimeDue[];
@@ -201,6 +216,15 @@ export function writeDelSheet(db: BusinessDb, date: string, outPath: string): nu
 }
 
 export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: string): DelSheetResult {
+  const { workbook, result } = deliveryWorkbook(db, date);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  XLSX.writeFile(workbook, outPath);
+  logger.info({ date, rows: result.rows, autoAssigned: result.autoAssigned, manual: result.manual.length, outPath }, 'Delivery sheet generated');
+  return result;
+}
+
+/** The same spreadsheet is used for export and isolated in-memory replays. */
+export function deliveryWorkbook(db: BusinessDb, date: string): { workbook: XLSX.WorkBook; result: DelSheetResult } {
   const flowers = loadFlowers(db);
   const rows = buildDueRows(db, date, loadRecipes(db), flowers);
 
@@ -234,11 +258,13 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(grid), 'Sheet1');
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_settings'").get() &&
-      db.prepare("SELECT 1 FROM workflow_settings WHERE key='assisted_review' AND value='1'").get()) {
+  const blockers = sheetWarnings(db, date, rows);
+  if (blockers.length || (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_settings'").get() &&
+      db.prepare("SELECT 1 FROM workflow_settings WHERE key='assisted_review' AND value='1'").get())) {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
       ['DRAFT — not finalized', date],
-      ['Review outstanding instructions and finalize in Prepare sheet before dispatch.']
+      ['Review outstanding instructions and finalize in Prepare sheet before dispatch.'],
+      ...blockers.map(issue => ['Requires correction', issue])
     ]), 'Status');
   }
 
@@ -269,9 +295,5 @@ export function writeDelSheetDetailed(db: BusinessDb, date: string, outPath: str
   followUpSheet['!cols'] = [12, 26, 24, 14, 28, 18, 85, 42].map(wch => ({ wch }));
   XLSX.utils.book_append_sheet(workbook, followUpSheet, 'Staff follow-ups');
 
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  XLSX.writeFile(workbook, outPath);
-  const autoAssigned = rows.length - manual.length;
-  logger.info({ date, rows: rows.length, autoAssigned, manual: manual.length, outPath }, 'Delivery sheet generated');
-  return { rows: rows.length, autoAssigned, manual };
+  return { workbook, result: { rows: rows.length, autoAssigned: rows.length - manual.length, manual } };
 }

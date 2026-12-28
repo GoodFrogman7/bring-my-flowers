@@ -13,7 +13,10 @@ export function serialToDate(value: unknown): string {
   let serial = value as number;
   if (typeof value === 'string') {
     const iso = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (iso) return iso[0];
+    if (iso) {
+      const time = Date.parse(iso[0] + 'T00:00:00Z');
+      return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === iso[0] ? iso[0] : '';
+    }
     serial = Number(value.trim());
   }
   // Plausible business dates only: serials 40000..55000 (about 2009..2050).
@@ -103,7 +106,7 @@ export function frequencyFromRevenue(pack: unknown, revenue: unknown): { frequen
 export function parseRestrictions(raw: unknown): string[] {
   return String(raw ?? '')
     .split(/\s+n\s+|\/\/|,|&/i)
-    .map(f => f.replace(/\([^)]*\)/g, '').trim())
+    .map(f => f.replace(/\(\s*\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?\s*\)/g, '').trim())
     .filter(f => f.length > 1);
 }
 
@@ -116,6 +119,8 @@ export function normalizeCustomerId(raw: unknown): string {
   const id = String(raw ?? '').trim();
   if (!id) return '';
   if (/^\d+$/.test(id)) return id;
+  // Membership references are distinct from the same digits on a regular subscription.
+  if (/^M\d+$/i.test(id)) return id.toUpperCase();
   if (/^(G|CP|SP|B)-?\w+/i.test(id)) return id.toUpperCase().replace(/\s+/g, '');
   return '';
 }
@@ -130,6 +135,7 @@ export function deliveryStatusString(
   paymentStatus: PaymentStatus,
   collect: number
 ): string {
+  if (paymentStatus !== 'PENDING') collect = 0;
   const statusWord = paymentStatus === 'COMPLETED' ? 'Completed'
     : paymentStatus === 'PENDING' ? 'Pending'
     : paymentStatus === 'IN_PROCESS' ? 'In Process'

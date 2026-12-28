@@ -145,6 +145,9 @@ export function assignFlowers(
   }
 
   const restricted = matchFlowers(context.restrictions);
+  const unclear = context.restrictions.split(/\s+n\s+|\/\/|,|&/i).some(part =>
+    part.trim() && (!matchFlowers(part).size || /[()]/.test(part)));
+  if (unclear) return { items: [], weekClass: 'SEASONAL', manualReason: 'owner must check the flower restriction' };
   const recentAll = context.preFlowers.map(matchFlowers);
   const lastDelivery = recentAll[recentAll.length - 1] ?? new Set<string>();
   const premiumNames = new Set(flowers.filter(flower => flower.class === 'PREMIUM').map(flower => flower.name));

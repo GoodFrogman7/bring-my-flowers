@@ -1,3 +1,4 @@
+import {unzipSync} from 'fflate';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -16,6 +17,18 @@ assert.ok(html.includes("script-src 'sha256-"+hash+"'"));
 assert.ok(html.includes("connect-src 'none'"));
 assert.ok(html.includes('data-local="off"'));
 assert.doesNotMatch(html,/<(?:img|script|link|iframe)\b[^>]*(?:src|href)=|https?:\/\/|localStorage|indexedDB|sendBeacon|WebSocket/i);
+const comparePage=await readFile(resolve(path,'Compare-deliveries.html'),'utf8');
+const reviewScripts=[...comparePage.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+assert.equal(reviewScripts.length,1);
+const reviewHash=createHash('sha256').update(reviewScripts[0][1]).digest('base64');
+assert.ok(comparePage.includes("script-src 'sha256-"+reviewHash+"'"));
+assert.ok(comparePage.includes("default-src 'none'"));
+assert.ok(comparePage.includes("connect-src 'none'"));
+assert.doesNotMatch(comparePage,/<(?:img|script|link|iframe)\b[^>]*(?:src|href)=|localStorage|indexedDB|sendBeacon|WebSocket/i);
+const kit=unzipSync(await readFile(resolve(path,'..','Offline-pilot.zip')));
+assert.deepEqual(Object.keys(kit).sort(),['Compare-deliveries.html','Daylist.html','NOTICE.txt','Start here.txt']);
+assert.equal(Buffer.from(kit['Compare-deliveries.html']).toString('utf8'),comparePage);
+assert.equal(Buffer.from(kit['Daylist.html']).toString('utf8'),html);
 const storage=await mkdtemp(resolve(tmpdir(),'daylist-check-'));
 async function launch(test) {
 const child=spawn(process.execPath,[resolve(path,'daylist.cjs'),'--tools-only'],{

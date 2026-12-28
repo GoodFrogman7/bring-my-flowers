@@ -1,5 +1,7 @@
 # Bring My Flowers
 
+**[Private florist trial](docs/SHADOW-CHECK.md)** · Build with `npm run check:pilot`. On a prepared Windows computer open `Create review draft.cmd` to make a one-day draft from a fresh copy of the Master. Open `release/Daylist/Compare-deliveries.html` to compare two lists offline. Keep the shop in charge of delivery and payments.
+
 **Test safely:** `npm run sandbox:pilot` runs all regression tests and a separate synthetic 10-day rehearsal with 950 fictional subscriber records. Append `-- --model` to also test an installed local model. [What the simulation measures and misses](docs/DAYLIST.md#synthetic-rehearsal). This is distinct from `npm run sandbox`, which reads a production database to make a copy.
 
 **Start here: [Discovery & local learning](docs/LOCAL-DISCOVERY.md)** explores business tables, fits an on-device classifier from reviewed labels, and flags new matches for a person. Try the repair workshop. [Business Studio](docs/BUSINESS-STUDIO.md) also handles recurring service schedules and [Daily Desk](docs/DAYLIST.md) handles dispatch. Open `release/Daylist/Daylist.html` for offline tools or `Open Daylist.cmd` for local SQLite storage and optional Ollama. Developers with dependencies installed: `npm run daylist`.

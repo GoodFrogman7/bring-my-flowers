@@ -39,7 +39,9 @@ Object.assign(env,{TEMP:scratch,TMP:scratch,TMPDIR:scratch,LOG_LEVEL:'silent',
 function stage(){
   mkdirSync(scratch);
   for(const path of ['package.json','tsconfig.json','vitest.config.ts','config/shop-handbook.md',
-    'pilot/index.html','pilot/Start here.txt','pilot/open.cmd','pilot/app.js','pilot/excel.js',
+    'src/studio/studio.js','scripts/audit-plans.ts','scripts/review-day.cjs',
+    'pilot/index.html','pilot/Offline review.txt','pilot/compare.html','pilot/compare.js',
+    'pilot/Start here.txt','pilot/open.cmd','pilot/app.js','pilot/excel.js',
     'pilot/import.js','pilot/operations.js','pilot/studio.js','pilot/discovery.js','scripts/daylist.ts','scripts/daylistStore.ts',
     'scripts/local-agent-demo.ts','scripts/local-ai-acceptance.ts','scripts/build-dispatch.mjs',
     'scripts/check-daylist.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',

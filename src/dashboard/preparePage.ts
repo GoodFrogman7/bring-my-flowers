@@ -9,7 +9,7 @@ body{font:16px/1.5 system-ui,sans-serif;background:#f3f5f0;color:#20352b;margin:
 <p>Review proposed changes, check the delivery list, then save a final version. Late instructions create a new draft; previous final versions remain available.</p>
 <div class="toolbar"><label>Delivery date<input id="date" type="date"></label><button id="load">Load draft</button><button id="stage" class="secondary">Bring in new messages</button><button id="enable" class="secondary">Enable assisted review</button></div>
 <p id="mode" class="muted"></p><div id="notice" role="status" aria-live="polite"></div>
-<div class="card"><h2 id="summary">Loading…</h2><p id="freshness"></p><div class="actions"><a id="draft" class="link secondary">Download draft</a><button id="finalize" disabled>Confirm final sheet</button></div><p class="muted">Finalizing saves a dispatch plan. It does not record deliveries or payments and does not send a WhatsApp message.</p><div id="versions"></div></div>
+<div class="card"><h2 id="summary">Loading…</h2><p id="freshness"></p><div id="sheet-issues" role="alert"></div><div class="actions"><a id="draft" class="link secondary">Download draft</a><button id="finalize" disabled>Confirm final sheet</button></div><p class="muted">Finalizing saves a dispatch plan. It does not record deliveries or payments and does not send a WhatsApp message.</p><div id="versions"></div></div>
 <p id="legacy-reviews" hidden>Earlier staff updates still need review. <a href="/">Open owner console → Review queue</a>, resolve each item after checking its evidence, then reload this draft.</p>
 <section class="card" id="operation-section"><h2>Add or correct a delivery</h2>
 <p>Choose the change, identify its source, and preview the exact result before confirming. These actions do not record payment received or delivery completion.</p>
@@ -64,7 +64,7 @@ const operationDefinitions={
  REVOKE_HOLD:[['holdId','Dated hold ID to remove (choose below)','recordNumber',true]]
 };
 function operationStatus(text,error=false){$('operation-status').textContent=text;$('operation-status').className=error?'error':'';}
-function updateFinalButton(){if(state)$('finalize').disabled=!state.enabled||state.pending>0||state.unprocessed>0||state.legacyReviews>0||operationDirty||operationBusy||operationNeedsReload;}
+function updateFinalButton(){if(state)$('finalize').disabled=!state.enabled||state.pending>0||state.unprocessed>0||state.legacyReviews>0||state.blockers?.length>0||operationDirty||operationBusy||operationNeedsReload;}
 function updateOperationButtons(){
  const enabled=Boolean(state&&state.enabled);$('operation-fields').disabled=!enabled||operationBusy||operationUnknown||operationApplied;
  $('operation-preview-button').disabled=!enabled||operationBusy||operationUnknown||operationApplied;
@@ -169,6 +169,11 @@ $('operation-history-refresh').onclick=()=>run(loadOperationHistory);renderOpera
 async function load(){state=await api('/api/preparation?date='+$('date').value);today=state.today;customers=state.customers;operationNeedsReload=false;
  $('mode').textContent=state.enabled?'Assisted review is on: incoming updates wait for confirmation.':'Assisted review is off. Enable it to stop automatic application of incoming updates and automatic sheet sending.';
  $('enable').hidden=state.enabled;$('summary').textContent=state.rows.length+' deliveries · '+state.pending+' decisions pending · '+state.legacyReviews+' earlier review items';
+ $('sheet-issues').replaceChildren();
+ if (state.blockers?.length) {
+   $('sheet-issues').append(el('strong','Correct these issues before finalizing'));
+   for (const issue of state.blockers) $('sheet-issues').append(el('p',issue));
+ }
  $('legacy-reviews').hidden=!state.legacyReviews;
  $('freshness').textContent=state.unprocessed+' new messages awaiting intake. Latest stored message: '+(state.lastMessage||'none')+'. Latest feedback date: '+(state.freshness?.deliveryLog?.latestDate||'unknown')+'. '+(state.freshness?.warnings||[]).join(' ');
  updateOperationButtons();

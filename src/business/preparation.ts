@@ -1,3 +1,4 @@
+import { sheetWarnings } from './sheetWarnings';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -169,6 +170,7 @@ export function decideProposal(db: BusinessDb, id: number, input: ProposalDecisi
 export function preparationSnapshot(db: BusinessDb, date: string) {
   validDate(date);
   const rows = dueRows(db,date);
+  const blockers = sheetWarnings(db,date,rows);
   // Earlier unresolved instructions can still affect this date; don't hide them.
   const proposals = db.prepare(`SELECT p.*,m.message_text,m.received_at,m.reply_to_external_id,
     (SELECT message_text FROM group_messages parent WHERE m.reply_to_external_id<>'' AND parent.external_message_id=m.reply_to_external_id LIMIT 1) quoted_text
@@ -188,9 +190,9 @@ export function preparationSnapshot(db: BusinessDb, date: string) {
   // Future intervals and no-row changes are still part of what was reviewed.
   // Hash the complete ledger, not the paginated recent-history display.
   const operations = operationSnapshot(db);
-  const token = crypto.createHash('sha256').update(JSON.stringify({date,rows,proposals,unprocessed,legacyReviewItems,flowers,followUps,operations})).digest('hex');
+  const token = crypto.createHash('sha256').update(JSON.stringify({date,rows,blockers,proposals,unprocessed,legacyReviewItems,flowers,followUps,operations})).digest('hex');
   const versions = db.prepare('SELECT id,version,created_at,input_token FROM sheet_versions WHERE date=? ORDER BY version DESC').all(date);
-  return {date,rows,proposals,pending,unprocessed:unprocessed.length,legacyReviews:legacyReviewItems.length,token,versions};
+  return {date,rows,blockers,proposals,pending,unprocessed:unprocessed.length,legacyReviews:legacyReviewItems.length,token,versions};
 }
 
 export function finalizeSheet(db: BusinessDb, date: string, expectedToken: string): number {
@@ -199,6 +201,7 @@ export function finalizeSheet(db: BusinessDb, date: string, expectedToken: strin
     if (snapshot.token !== expectedToken) throw new Error('The draft changed. Refresh and review it before finalizing.');
     if (snapshot.pending || snapshot.unprocessed) throw new Error('Review all pending instructions before finalizing');
     if (snapshot.legacyReviews) throw new Error('Resolve legacy review items in the owner console Review queue before finalizing');
+    if (snapshot.blockers.length) throw new Error('Correct the draft before finalizing. ' + snapshot.blockers[0]);
     const existing = db.prepare('SELECT id FROM sheet_versions WHERE date=? AND input_token=?').get(date,expectedToken) as {id:number}|undefined;
     if (existing) return existing.id;
     const version = (db.prepare('SELECT coalesce(max(version),0)+1 n FROM sheet_versions WHERE date=?').get(date) as {n:number}).n;

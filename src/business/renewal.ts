@@ -69,7 +69,7 @@ export function planNextCycle(db: BusinessDb, customerId: string, today: string)
   return { ok: true, subscription, dates: cycleDates(firstDate, subscription.frequency, day2) };
 }
 
-export function createNextCycle(db: BusinessDb, customerId: string, today: string): RenewalResult {
+export function createNextCycle(db: BusinessDb, customerId: string, today: string, automatic = false): RenewalResult {
   const plan = planNextCycle(db, customerId, today);
   if (!plan.ok) return plan;
   const { subscription, dates } = plan;
@@ -81,8 +81,9 @@ export function createNextCycle(db: BusinessDb, customerId: string, today: strin
     const cycleId = db.prepare(`
       INSERT INTO cycles (subscription_id, renewal_date, deliveries_planned, pack_amount,
                           per_delivery_revenue, payment_status, collect, remarks)
-      VALUES (?, ?, ?, ?, ?, 'PENDING', ?, 'Auto-created on renewal')
-    `).run(subscription.id, today, deliveriesPlanned, subscription.pack_amount, perDelivery, subscription.pack_amount)
+      VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)
+    `).run(subscription.id, today, deliveriesPlanned, subscription.pack_amount, perDelivery, subscription.pack_amount,
+      automatic ? 'Auto-created on renewal' : 'Explicit renewal')
       .lastInsertRowid as number;
 
     const insertDelivery = db.prepare(`
@@ -171,7 +172,7 @@ export function autoRenewDueSubscriptions(db: BusinessDb, today: string, withinD
       summary.flagged.push({ customerId: row.customer_id, name: row.name, lastDelivery: row.last_delivery, daysSince });
       continue;
     }
-    const result = createNextCycle(db, row.customer_id, today);
+    const result = createNextCycle(db, row.customer_id, today, true);
     if (result.firstDelivery) {
       summary.renewed.push({ customerId: row.customer_id, name: row.name, firstDelivery: result.firstDelivery });
     }

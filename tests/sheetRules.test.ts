@@ -24,7 +24,7 @@ describe('bouquets on the delivery sheet', () => {
     db.close();
   });
 
-  it('books existing group-posted orders the day before, exactly once', () => {
+  it('keeps same-day group orders visible without fabricating an earlier booking date', () => {
     const file = path.join(DIR, 'migrate.db');
     let db = openDb(file);
     addBouquet(db, 'GU-OLD', '2026-08-14', '2026-08-14');
@@ -32,7 +32,8 @@ describe('bouquets on the delivery sheet', () => {
     db.close();
 
     db = openDb(file);
-    expect((db.prepare(`SELECT date FROM one_time_orders WHERE id = 'GU-OLD'`).get() as { date: string }).date).toBe('2026-08-13');
+    expect((db.prepare(`SELECT date FROM one_time_orders WHERE id = 'GU-OLD'`).get() as { date: string }).date).toBe('2026-08-14');
+    expect(dueRows(db,'2026-08-14').map(r=>r.id)).toEqual(['GU-OLD']);
     addBouquet(db, 'GU-NEW', '2026-08-14', '2026-08-14');
     db.close();
 

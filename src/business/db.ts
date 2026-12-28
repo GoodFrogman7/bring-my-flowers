@@ -114,6 +114,14 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_cycle ON deliveries(cycle_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_planned ON deliveries(planned_date);
 CREATE INDEX IF NOT EXISTS idx_deliveries_changed ON deliveries(changed_date);
 
+-- Preserve every source row in the review trail when a Master import cannot
+-- safely assign a single delivery. No phone numbers or message text are copied.
+CREATE TABLE IF NOT EXISTS master_review (
+  source_row INTEGER NOT NULL, plan_date TEXT NOT NULL, reason TEXT NOT NULL,
+  PRIMARY KEY(source_row,plan_date,reason)
+);
+CREATE INDEX IF NOT EXISTS idx_master_review_date ON master_review(plan_date);
+
 -- B-prefix bouquets and other one-off sales (a new ID per purchase, by design)
 CREATE TABLE IF NOT EXISTS one_time_orders (
   id TEXT PRIMARY KEY,
@@ -324,11 +332,9 @@ export function openDb(filePath: string, options: { dataMigrations?: boolean } =
  * Index i brings the database to version i + 1.
  */
 const VERSIONED_MIGRATIONS = [
-  // Group-posted orders used to store the delivery date as the booking date.
-  // They were always posted ahead of the day, so book them the day before;
-  // otherwise the same-day rule in dueRows() would drop them from the sheet.
-  `UPDATE one_time_orders SET date = date(delivery_date, '-1 day')
-   WHERE id LIKE 'GU-%' AND delivery_date <> '' AND date = delivery_date`
+  // Reserve the old version number without guessing any booking dates.
+  // Dated group orders are identified explicitly when we build the sheet.
+  'SELECT 1'
 ];
 
 function runVersionedMigrations(db: Database.Database): void {

@@ -121,6 +121,7 @@ function secondWeekday(row: MasterRow): string {
 
 export function importMaster(db: BusinessDb, workbookPath: string, options: { asOf?: string } = {}): ImportReport {
   const asOf = options.asOf ?? todayIST();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || serialToDate(asOf) !== asOf) throw new Error('Invalid Master cutoff');
   const workbook = XLSX.readFile(workbookPath, { sheets: ['MASTER'] });
   const sheet = workbook.Sheets['MASTER'];
   if (!sheet) throw new Error(`No MASTER tab in ${workbookPath}`);
@@ -185,8 +186,22 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     INSERT INTO deliveries (cycle_id, one_time_order_id, seq, planned_date, changed_date, status)
     VALUES (?, ?, ?, ?, ?, ?)`);
   const insertOneTime = db.prepare(`
-    INSERT OR REPLACE INTO one_time_orders (id, customer_name, phone, address, zone, date, delivery_date, time_slot, amount, description, payment_status, remarks)
+    INSERT INTO one_time_orders (id, customer_name, phone, address, zone, date, delivery_date, time_slot, amount, description, payment_status, remarks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+
+  const orderCounts = new Map<string, number>();
+  for (const row of oneTimeRows) {
+    const key = normalizeCustomerId(cell(row, COL.ID));
+    orderCounts.set(key, (orderCounts.get(key) ?? 0) + 1);
+  }
+  const insertReview = db.prepare('INSERT OR IGNORE INTO master_review(source_row,plan_date,reason) VALUES(?,?,?)');
+  function review(row: MasterRow, days: string[], reason: string) {
+    const targets = days.filter(Boolean);
+    for (const date of new Set(targets.length ? targets : [''])) {
+      insertReview.run(row.rowNumber, date, reason);
+    }
+    warn(`Master row ${row.rowNumber}: ${reason}`);
+  }
 
   const run = db.transaction(() => {
     // This importer rebuilds identities and schedules. Reviewed changes refer
@@ -197,7 +212,7 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
       throw new Error('Master replacement is blocked because reviewed operations exist or preparation decisions, audit history or saved finals must be preserved. Import into a separate candidate database and reconcile its baseline before adopting it.');
     }
     // Children before parents, for the foreign keys.
-    for (const table of ['deliveries', 'cycles', 'restrictions', 'subscriptions', 'one_time_orders', 'customers']) {
+    for (const table of ['master_review', 'deliveries', 'cycles', 'restrictions', 'subscriptions', 'one_time_orders', 'customers']) {
       db.prepare(`DELETE FROM ${table}`).run();
     }
 
@@ -284,13 +299,32 @@ export function importMaster(db: BusinessDb, workbookPath: string, options: { as
     }
 
     for (const row of oneTimeRows) {
-      const rawId = normalizeCustomerId(cell(row, COL.ID)) || `B-ROW${row.rowNumber}`;
+      const rawId = normalizeCustomerId(cell(row, COL.ID));
       const orderDate = serialToDate(cell(row, COL.DATE));
       // The Master's Date on a bouquet row is when it was ordered. The flowers
       // usually go out the next day (91 of 100 rows in the owner's real sheets),
       // unless a delivery date is filled in.
       const [scheduledDate, scheduledAlt] = datePair(row, 0);
       const deliveryDate = scheduledDate || scheduledAlt || (orderDate ? addDays(orderDate, 1) : '');
+      // Do not let INSERT OR REPLACE silently turn two purchases into one.
+      // Without a distinct ID, do not assign either customer's address to the other.
+      const invalidDateCell = [COL.DELIVERY_DATES_START, COL.DELIVERY_DATES_START + 1]
+        .some(col => text(row, col) && !serialToDate(cell(row, col)));
+      const days = [deliveryDate, scheduledAlt];
+      let reason = '';
+      if (!rawId) reason = 'Missing or invalid one-time order ID';
+      else if (orderCounts.get(rawId)! > 1) reason = 'Repeated one-time order ID. Confirm separate IDs in the Master';
+      else if (invalidDateCell || !deliveryDate) reason = 'Missing or invalid order date';
+      else if (scheduledDate && scheduledAlt && scheduledDate !== scheduledAlt) reason = 'Conflicting delivery dates';
+      else if (deliveryDate < orderDate) reason = 'Delivery precedes booking';
+      if (reason) {
+        review(row, days, reason);
+        report.skippedRows++;
+        continue;
+      }
+      if (!scheduledDate && !scheduledAlt) {
+        review(row, [orderDate, deliveryDate], 'Next-day delivery inferred from booking. Supply an explicit date');
+      }
       insertOneTime.run(
         rawId,
         text(row, COL.NAME),
