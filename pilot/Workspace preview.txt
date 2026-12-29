@@ -1,0 +1,30 @@
+LOCALDAYBOOK   /   A working day in your business
+
+Extract the folder. Open Daylist.html in a current desktop Chrome or Edge.
+No installation, internet connection, account or customer files are needed.
+This is an in-memory preview. Closing or reloading the tab loses your edits.
+The vault version is separate. Use fictional records while experimenting.
+
+A short tour
+1. Pick Print shop. Both the production sheet and proof register matter.
+   Inspect the preview. R14 needs work. R16 has no proof. R18 has no count.
+2. Select Approve local routine, then Mark done for R14.
+3. Select Try the next list, then Preview changes. Proof P3 is now present.
+   Confirm the full list and apply it. R16 opens and R14 stays completed.
+4. Open Questions for the owner. If the count is unknown leave it blank.
+   Try a fictional value of 20 and inspect the impact before confirming.
+   The local copy labels your answer. The original file stays unchanged.
+
+Your own process
+Choose Discover my data. Try Start without a spreadsheet, Paste a table,
+or a small CSV, TSV or XLSX. Review the header and field selection. Never
+share sensitive records in a demo. Use the same ID for each job over time.
+
+In Work queue choose Build my own check. Describe one task. Use two examples
+to find differences, or add a check yourself. Confirm the time zone, preview
+the matching and held rows, then approve. The app can ask about missing
+dates or quantities. It cannot authenticate payments or authorize work.
+
+Use Add records only for new records. Refresh a list is a complete replacement
+by ID. Check removals before approving. One undo is available until the next
+import, confirmed owner entry or training on that table.

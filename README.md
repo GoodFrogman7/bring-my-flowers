@@ -2,6 +2,23 @@
 
 LocalDaybook turns a small business’s spreadsheets into a daily list of work that the owner controls. Start with the files already on the shop computer. Check which columns represent jobs, dates, stages or quantities. Approve the rule before it creates a task.
 
+## Run a workday without installing anything
+
+[Download LocalDaybook for offline use](https://raw.githubusercontent.com/GoodFrogman7/localdaybook/main/examples/LocalDaybook-workspace.zip). Extract the ZIP and open **Daylist.html** in a recent desktop Chrome or Edge. The preview uses fictional examples and keeps edits in memory. Use the [encrypted workspace](docs/PRIVATE-WORKSPACES.md) for work you want to keep.
+
+**Try the print shop.** The job sheet says which runs are short. A second list says whether a customer approved the proof. Pick **Print shop**, inspect the rule and approve it. R14 needs attention. R16 has no matching proof. R18 has no count. Mark R14 done, then choose **Try the next list** and preview the update. Adding proof P3 makes R16 eligible without reopening R14.
+
+**Bring a different business.** Choose **Discover my data**. Type your own fields, paste a table or select a CSV, TSV or XLSX. Under **Work queue**, choose **Build my own check**. Show two examples, pick the differences that matter and check the results before approval. Questions about missing quantities and dates stay on the device.
+
+| Business | What the owner teaches | What the app checks |
+| --- | --- | --- |
+| Print shop | A short foil run needs an approved proof | Matching key, signoff, ordered and printed quantities |
+| Equipment rental | Review missing condition logs before returns | Calendar days in the selected business time zone |
+| Bakery | Prepare enough trays for each pickup | Actual and promised quantities, including unknown counts |
+| Lesson studio | Find drum lessons with no assigned room | The course and a blank field, using your own column names |
+
+Read [how to teach and test a workflow](docs/OWNER-WORKFLOWS.md) for the lesson studio example, repeat imports, limits and pilot checklist. This tool can run checks on records you supply. It cannot see a phone call, decide an unfamiliar policy on its own or verify whether someone completed the work.
+
 ## Try a gift order in one minute
 
 A customer buys a gift. The shop's list and the driver's draft both say to collect ₹1,200 at the door. The delivery note says the buyer already paid. Would you ask the recipient for money?
@@ -14,7 +31,7 @@ The example builds two fictional Excel files in your browser and uses the [same 
 
 To rebuild the download from source, use Node 24, run `npm ci`, then `npm run demo:dispatch -- --review-example`. See the [comparison tests](tests/sheetComparison.test.ts) and [supervised trial guide](docs/SHADOW-CHECK.md).
 
-## Other tasks a shop can review
+## Other tasks a business can review
 
 | Business | A question the owner can answer | What needs a decision |
 | --- | --- | --- |

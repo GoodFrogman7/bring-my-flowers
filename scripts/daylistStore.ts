@@ -7,6 +7,8 @@ import {validateRules} from '../src/business/dayRules';
 import {Operations,validateOperations} from '../src/business/dayOperations';
 import {decide,refresh,Memory,Review} from '../src/business/studio';
 import type {Dataset} from '../src/business/studioImport';
+import {answerMissing,Answer} from '../src/business/ownerInput';
+import {refreshRecords,undoRefresh} from '../src/business/refresh';
 import {Action,operate} from '../src/business/workQueue';
 import {resetModel,Archive,Grid,Lesson,Task,appendRecords,newArchive,startTraining,correct,toggleWatch,Watch} from '../src/business/discovery';
 
@@ -25,7 +27,7 @@ interface Store {
 const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string,options?:{readOnly:boolean})=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
 type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'|'lab'|'reviewModel'; id:string|null; date:string; version:number;
-  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch'|'operate';actionData:Action;tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
+  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch'|'operate'|'refresh'|'undoRefresh'|'answer';answer:Answer;key:number;removedCount:number;actionData:Action;tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
   data:Dataset; review:Review;
   operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
@@ -103,6 +105,9 @@ export function workspaceStore(folder:string) {
                 else if(req.op==='correct'&&archive)archive=correct(archive,req.lesson);
                 else if(req.op==='watch'&&archive)archive=toggleWatch(archive,req.watch);
                 else if(req.op==='append'&&archive&&req.tables.length===1)archive=appendRecords(archive,req.index,req.tables[0]);
+                else if(req.op==='refresh'&&archive&&req.tables.length===1)archive=refreshRecords(archive,req.index,req.tables[0],req.key,req.removedCount);
+                else if(req.op==='answer'&&archive)archive=answerMissing(archive,req.answer);
+                else if(req.op==='undoRefresh'&&archive)archive=undoRefresh(archive);
                 else if(req.op==='operate'&&archive)archive=operate(archive,req.actionData);
                 else if(req.op==='reset'&&archive?.task)archive=resetModel(archive);
                 else return bad;

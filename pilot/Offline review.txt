@@ -1,7 +1,12 @@
 LOCALDAYBOOK    /    OFFLINE REVIEW
 For the owner and the person checking the day's work
 
-Extract the folder. Open Compare-deliveries.html in a recent Chrome or Edge
+For general business routines, open Daylist.html first. Try the print shop,
+rental counter or bakery. Review a rule and approve it. Try the next list
+to see work change. Choose Discover my data to enter your own records.
+These browser previews forget edits after reload.
+
+For the separate delivery comparison, open Compare-deliveries.html in a recent Chrome or Edge
 browser. Choose Try an example. No account, server or model is needed. The
 example has four rows on each side. The checker pairs two IDs. One time slot
 and amount changed, one order is missing, and a repeated ID needs review.

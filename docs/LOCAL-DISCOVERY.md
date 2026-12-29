@@ -1,6 +1,6 @@
 # Daylist · Discovery and local learning
 
-**Use Discover my data for unfamiliar business tables.** Open **Work queue** to map and approve a local routine without training. Routine history survives a model reset. The [service workflow](BUSINESS-STUDIO.md) is still available for recurring visits. The launcher stores workspaces locally with Node 24 or 22.13+. Daylist.html works in memory. Neither the classifier nor the business map requires Ollama.
+**Use Discover my data for unfamiliar business tables.** Choose Start without a spreadsheet for a handwritten list. The [owner workflow guide](OWNER-WORKFLOWS.md) covers teaching by example, checking a second list and confirming unknown facts. Open **Work queue** to map and approve a local routine without training. Routine history survives a model reset. The [service workflow](BUSINESS-STUDIO.md) is still available for recurring visits. The launcher stores workspaces locally with Node 24 or 22.13+. Daylist.html works in memory. Neither the classifier nor the business map requires Ollama.
 
 ## Prove it to yourself
 
@@ -16,7 +16,7 @@ Choose distinct names. Select visible, rectangular XLSX tabs, UTF-8 CSV/TSV or p
 
 Inspect candidate links, date-ordered activity and flags. A proposed relationship needs a unique parent and three different matching keys covering at least 75% of populated child rows. Exact text keys preserve leading zeros. An event sequence requires a repeated ID, usable date and a candidate stage. Histories with ties or incomplete events are excluded. Transitions describe observations only. Questions support exact value lookup, category summaries, links, checks and workflow steps, not unrestricted interpretation.
 
-Choose a repeated category or create your own review labels. Select 1–8 signals known **before** the decision. Never use a copy, proxy or downstream consequence of the outcome. A task cannot use its own target as a signal. Leave unknown targets blank. **Add records** appends records with identical selected headers and order, assigning new workspace row numbers. It does not merge by ID, deduplicate or sync. Only append new rows. Import a new workspace to correct the original table structure.
+Choose a repeated category or create your own review labels. Select 1–8 signals known **before** the decision. Never use a copy, proxy or downstream consequence of the outcome. A task cannot use its own target as a signal. Leave unknown targets blank. **Add records** appends records with identical selected headers and order, assigning new workspace row numbers. It does not merge by ID, deduplicate or sync. Only append new rows. To replace a complete table with the same headers, use [Refresh a list](OWNER-WORKFLOWS.md). It matches unique IDs, protects active training rows and previews removals. Use a separate workspace if the schema changes.
 
 ## What is trained
 

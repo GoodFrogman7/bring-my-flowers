@@ -52,7 +52,14 @@ if (process.argv.includes('--review-example')) {
     'LICENSE.txt':await readFile('LICENSE')
   };
   await mkdir('examples',{recursive:true});
-  await writeFile('examples/LocalDaybook-review.zip',zipSync(example,{level:9,mtime:new Date(2020,0,1)}));
+  const opts={level:9,mtime:new Date(2020,0,1)};
+  await writeFile('examples/LocalDaybook-review.zip',zipSync(example,opts));
+  await writeFile('examples/LocalDaybook-workspace.zip',zipSync({
+    'Daylist.html':reviewKit['Daylist.html'],
+    'NOTICE.txt':example['NOTICE.txt'],
+    'LICENSE.txt':example['LICENSE.txt'],
+    'Start here.txt':await readFile('pilot/Workspace preview.txt')
+  },opts));
 }
 const savedKit={};
 for(const name of ['Daylist.html','Compare-deliveries.html','daylist.cjs','Open Daylist.cmd','Open private workspace.cmd','Start here.txt','NOTICE.txt']){

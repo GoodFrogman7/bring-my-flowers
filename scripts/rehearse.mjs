@@ -42,7 +42,7 @@ function stage(){
     'src/studio/studio.js','src/local/unlock.js','scripts/audit-plans.ts','scripts/review-day.cjs',
     'pilot/index.html','pilot/Offline review.txt','pilot/compare.html','pilot/compare.js',
     'pilot/Start here.txt','pilot/open.cmd','pilot/app.js','pilot/excel.js',
-    'pilot/import.js','pilot/operations.js','pilot/studio.js','pilot/discovery.js','scripts/daylist.ts','scripts/daylistStore.ts',
+    'pilot/import.js','pilot/operations.js','pilot/studio.js','pilot/discovery.js','pilot/workflow.js','scripts/daylist.ts','scripts/daylistStore.ts',
     'scripts/local-agent-demo.ts','scripts/local-ai-acceptance.ts','scripts/build-dispatch.mjs',
     'scripts/check-daylist.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',
     'scripts/compare-del-sheets.ts','scripts/sheet-accuracy.ts','scripts/rehearsal.ts','scripts/daylist-probe.ts']){

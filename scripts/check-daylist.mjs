@@ -100,7 +100,7 @@ const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
 let a,b,studioId,studioVersion;
-let trained,baseModel,stock;
+let trained,baseModel,stock,printRun,hand;
 const stockGrid=(ids)=>({title:'Parts',headers:['SKU','On hand','Threshold'],rows:ids.map((id,i)=>({row:2+i,cells:[id,'1','2']}))});
 const labRef=r=>({action:'lab',id:r.id,name:r.name,version:r.version,confirmed:true});
 const source=(shop)=>({
@@ -169,6 +169,30 @@ try {
     await post(approveRoutine,409);
     await post({...labRef(active),op:'operate',actionData:{event:'charge',number:1,row:2}},400);
     stock=await post({...labRef(active),op:'operate',actionData:{event:'done',number:1,row:2}});
+    const runs={title:'Runs',headers:['Batch','Ordered','Printed','Proof'],
+      rows:[{row:2,cells:['T1','8','5','P1']},{row:3,cells:['T2','4','3','P2']}]};
+    const proofs={title:'Proofs',headers:['Key','Signoff'],rows:[{row:2,cells:['P1','Approved']}]};
+    const printing=await post({action:'lab',op:'create',id:null,version:0,name:'Print',tables:[runs,proofs],confirmed:true});
+    const queue=await post({...labRef(printing),op:'operate',actionData:{event:'enable',rule:{
+      kind:'custom',team:'Press',table:0,id:0,status:-1,stage:'',value:-1,limit:-1,zone:'Europe/Paris',
+      workflow:{task:'Check short runs',all:[{field:2,op:'belowField',arg:'1'}],
+        link:{table:1,field:3,key:0,verify:1,expected:'Approved'}}}}});
+    await post({...labRef(queue),op:'operate',actionData:{event:'done',number:1,row:3}},400);
+    const completed=await post({...labRef(queue),op:'operate',actionData:{event:'done',number:1,row:2}});
+    const update={...labRef(completed),op:'refresh',index:1,key:0,removedCount:0,
+      tables:[{...proofs,rows:[...proofs.rows,{row:3,cells:['P2','Approved']}]}]};
+    await post({...update,confirmed:false},400);
+    await post({...update,removedCount:1},400);
+    printRun=await post(update);
+    const missing=stockGrid(['A1','A2']);missing.rows[1].cells[1]='';
+    const manual=await post({action:'lab',op:'create',name:'Handmade',id:null,version:0,tables:[missing],confirmed:true});
+    const started=await post({...approveRoutine,...labRef(manual)});
+    const answer={...labRef(started),op:'answer',answer:{number:1,row:3,field:1,value:'1'}};
+    await post({...answer,confirmed:false},400);
+    await post({...answer,answer:{...answer.answer,row:2}},400);
+    hand=await post(answer);
+    await post(answer,409);
+    await post(update,409);
     const train={...labRef(fresh),op:'train',task:{table:0,target:2,inputs:[1]}};
     await post({...train,task:{table:0,target:2,inputs:[2]}},400);
     const fitted=await post(train);
@@ -185,6 +209,22 @@ try {
     assert.deepEqual(parts.archive.journal.map(e=>e.event),['enable','done']);
     assert.equal(parts.archive.routines[0].team,'Back office');
     assert.equal(parts.archive.tables[0].rows.length,2);
+    const stillThere=await post({...labRef(hand),op:'read'});
+    assert.equal(stillThere.archive.tables[0].rows[1].cells[1],'1');
+    assert.deepEqual(stillThere.archive.origins,[{table:0,row:4,fields:[1]}]);
+    const original=await post({...labRef(stillThere),op:'undoRefresh'});
+    assert.equal(original.archive.tables[0].rows[1].cells[1],'');
+    assert.equal(original.archive.origins,undefined);
+    const checked=await post({...labRef(printRun),op:'read'});
+    assert.equal(checked.archive.routines[0].zone,'Europe/Paris');
+    assert.equal(checked.archive.journal[1].linkedRow,2);
+    assert.equal(checked.archive.previous.before.rows.length,1);
+    assert.equal(checked.archive.tables[1].rows.length,2);
+    const rollback=await post({...labRef(checked),op:'undoRefresh'});
+    assert.equal(rollback.archive.tables[1].rows.length,1);
+    await post({...labRef(rollback),op:'operate',actionData:{event:'done',number:1,row:3}},400);
+    await post({...labRef(checked),op:'undoRefresh'},409);
+    console.log('Custom routine, cross-list checks, snapshot refresh, restart and undo verified.');
     const restored=await post({...labRef(trained),op:'read'});
     assert.deepEqual(restored.archive.model,trained.archive.model);
     const undone=await post({...labRef(restored),op:'correct',lesson:{row:2,label:''}});

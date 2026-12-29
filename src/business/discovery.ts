@@ -1,4 +1,6 @@
 /** Generic, local-only discovery. No sector, workbook name or required business roles. */
+import type {Origin} from './ownerInput';
+import type {RefreshState} from './refresh';
 import type {Routine,Entry} from './workQueue';
 import {fit,classifier,Predictor,Example} from './fitLocal';
 import {words} from './dayLanguage';
@@ -34,8 +36,9 @@ export function headerRow(rows:Sheet){
   for(let i=0;i<Math.min(30,rows.length-1);i++){
     const h=rows[i]?.filter(Boolean) as string[]|undefined;
     if(!h?.length)continue;
-    const quality=h.filter(s=>s.length<=80&&/\p{L}/u.test(s)).length+unique(h).length+
-      (h.length===rows[i+1]?.filter(Boolean).length?1:0);
+    // Keep the first equally plausible heading. A blank in the next record
+    // must not make a later data row look like a better header.
+    const quality=h.filter(s=>s.length<=80&&/\p{L}/u.test(s)).length+unique(h).length;
     if(quality>score){score=quality;row=i;}
   }
   return row;
@@ -218,7 +221,7 @@ export function inspectTables(tables:Grid[],today:string){
 export type Task={table:number;target:number;inputs:number[]};
 export type Change={row:number;label:string;at:string};
 export type Watch={signal:string;label:string};
-export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[];routines?:Routine[];journal?:Entry[]};
+export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[];routines?:Routine[];journal?:Entry[];origins?:Origin[];previous?:RefreshState;highWater?:Record<number,number>};
 export type Lesson={row:number;label:string};
 export function candidate(p:Profile){
   return !privateName(p.name)&&p.shape==='category'&&p.unique>=2&&p.unique<=40;
@@ -243,7 +246,7 @@ export function suggestTask(ps:Profile[][]):Task|null{
   return options.sort((a,b)=>priority(b)-priority(a))[0]??null;
 }
 export function resetModel(a:Archive):Archive{
-  return {...newArchive(a.tables),routines:a.routines,journal:a.journal};
+  return {...a,...newArchive(a.tables),watches:undefined};
 }
 export function newArchive(raw:Grid[]):Archive{
   return {tables:validateGrids(raw),task:null,changes:[],model:null};
@@ -306,7 +309,7 @@ function refit(a:Archive){
 }
 export function startTraining(a:Archive,raw:Task):Archive{
   if(a.task)throw Error('Reset the existing model first.');
-  return refit({...a,task:setup(a,raw),changes:[]});
+  return refit({...a,task:setup(a,raw),changes:[],previous:a.previous?.table===raw.table?undefined:a.previous});
 }
 export function correct(a:Archive,change:Lesson,at=new Date().toISOString()):Archive{
   const task=a.task;
@@ -327,10 +330,10 @@ export function appendRecords(a:Archive,index:number,incoming:Grid):Archive{
   const old=a.tables[index],next=validateGrids([incoming])[0];
   if(!Number.isInteger(index)||!old||JSON.stringify(old.headers)!==JSON.stringify(next.headers))
     throw Error('Column names and order must match the selected table exactly.');
-  const offset=old.rows[old.rows.length-1].row;
+  const offset=Math.max(old.rows[old.rows.length-1].row,a.highWater?.[index]??0);
   const rows=old.rows.concat(next.rows.map((r,i)=>({row:offset+i+1,cells:r.cells})));
   const tables=validateGrids(a.tables.map((t,i)=>i===index?{...t,rows}:t));
-  const updated={...a,tables};
+  const updated={...a,tables,previous:undefined};
   if(a.task?.table===index){
     setup(updated,a.task);
     return refit(updated);

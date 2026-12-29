@@ -4,6 +4,7 @@ import {fields,columns,discover,guess,mapSheet,cleanDataset,service,plausible} f
 import {study,insight,makePlan,decide,refresh,ref,weekdays} from '../src/business/studio';
 import {todayIST,addDays} from '../src/business/dates';
 import {discoveryLab} from './discovery';
+import {businessExamples} from './workflow';
 
 const $=id=>document.getElementById(id);
 const node=(tag,cls,...children)=>{
@@ -145,13 +146,20 @@ export function startStudio({workspace,storage,canPlan,desk,canReplace,open}){
     const welcome=div('studioLead',
       div('',node('span','tag','Business Studio  /  Local workspace'),
         node('h1','', 'What needs doing today?'),
-        node('p','dim','Use your own records to find due repairs, low stock and recurring visits. Review the rules before they create local tasks.'),
+        node('p','dim','Bring the spreadsheets you already use. Show which records need attention, check what’s missing and approve a daily list for your team.'),
         row(button('Discover my data →',()=>lab.start(),'primary'),button('Try the learning demo',()=>lab.demo()))),
       div('sfIllustration',spread(node('span','tag','Example  /  Weekly service'),node('span','small','3 matching weeks')),
         node('h2','',weekdays[new Date(day+'T12:00Z').getUTCDay()]+' · Weekly pickup'),track,
         div('sfProof',bold('Suggest a 9 am visit?'),badge('You decide',true))));
     const spaces=div('stack');
-    page.append(welcome,spaces,spread(heading('Recurring services'),row(button('Connect your files →',()=>show('map')),button('Try a laundry pickup',()=>sample(2)))),
+    const trials=div('sfCards',...businessExamples().map((ex,i)=>{
+      const b=button('',()=>lab.tryWorkflow(i),'sfCard');
+      b.append(node('span','tag',ex.name+' ↗'),bold(ex.headline),
+        small(['Check a second list for approval','Set a deadline and find missing details','Compare quantities across two fields'][i]));
+      return b;
+    }));
+    page.append(welcome,spaces,div('wfTrials',spread(heading('Try a working example'),small('Fictional records · nothing saved')),trials),
+      spread(heading('Recurring services'),row(button('Connect your files →',()=>show('map')),button('Try a laundry pickup',()=>sample(2)))),
       small('Or explore fictional schedules · resets on exit'),
       div('sfCards',...examples.map(([type,name,desc],i)=>{
         const b=button('',()=>sample(i),'sfCard');

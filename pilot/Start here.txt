@@ -22,7 +22,13 @@ Protect your records
   Never replace a newer file. Test recovery on a separate account.
 
 Build a queue
-- Choose Discover my data. Select a table, check the fields and analyze.
+- Choose Discover my data. Start without a spreadsheet, paste a table or
+  import a file. Check the field names and preview the selected records.
+- For a different process, choose Build my own check in Work queue.
+  Teach with two examples, combine conditions or require a matching record
+  on a second list. Confirm the time zone and review held items.
+- Use Questions for the owner only for a known missing quantity or date.
+  Review the effects before confirming. The source file stays unchanged.
 - Open Work queue. Review the source, ID and trigger. For example, a stock
   list can have columns SKU, Stock, Reorder point and Status. Choose the
   active stage, give the queue a name, preview the rows and approve.
@@ -51,7 +57,9 @@ Discover my data · for tables without a delivery template
 - Review the business map and sources. Pick a category you want to learn.
   Use only inputs you know before the decision. Confirm labels yourself.
 - Add records appends rows with identical column headers, in order.
-  Do not re-import older records. Leave unknown categories blank.
+  Use Refresh a list for a complete replacement. Check IDs and removals.
+  Undo restores one prior list until another import, owner entry or model
+  training on that table. Keep your source files and backups separately.
 - All files and learned weights stay local. Saved workspaces include
   selected records and labels inside your encrypted vault.
   The model learns statistical associations, not policy or authority.

@@ -39,14 +39,15 @@ Approved routines produce a current local task list when the workspace is opened
 
 | Routine | Condition after matching the approved stage | Result |
 | --- | --- | --- |
-| Due work | Date on or before today in India | List items for review |
+| Due work | Date on or before today in the approved time zone | List items for review |
 | Stock | Quantity at or below the item's reorder point | Put a stock check in the local queue |
 | Balance | Positive outstanding value | Request reconciliation in the local queue |
 | Status | Exact owner-selected field value | Group eligible rows under a chosen local team name |
+| Build my own check | Up to six conditions and an optional second list | Flag matching records, hold missing evidence and ask for missing quantities or dates |
 
-Dates should use YYYY-MM-DD or day/month/year with a four-digit year. Confirm the time zone. Supply nonnegative numbers in common units, up to four decimal places, without currency signs or grouping commas. Unknown quantities remain unknown. Use one current row per stable ID. IDs differing only in case or width are treated conservatively as collisions. An imported blank or conflicting field can require manual investigation. A stock list without any status column can be approved without a stage. Map every other routine to a confirmed stage.
+Dates should use YYYY-MM-DD or day/month/year with a four-digit year. Confirm the time zone. Supply nonnegative numbers in common units, up to four decimal places, without currency signs or grouping commas. Unknown quantities remain unknown. Use one current row per stable ID. IDs differing only in case or width are treated conservatively as collisions. An imported blank or conflicting field can require manual investigation. A stock or custom check can run without a stage if there is no recognized status column. Map every other routine to a confirmed stage. New routines start with the device time zone. Check it before approval. Earlier saved rules retain Asia/Kolkata.
 
-Only add new rows with the same columns. A second snapshot appended to the first creates duplicate IDs. For a replacement, start a new workspace and reapprove its rules. Large files are limited to 12 tables, 10,000 rows and 150,000 cells in total, plus import and serialized-size limits. Up to 12 current routines, 250 including retired ones and 10,000 activity entries fit per discovery workspace.
+Use **Add records** for new rows in the same order. For complete replacements use **Refresh a list** and review changes, removals and task counts. One previous table remains inside the vault for undo until the next import, confirmed owner entry or training on that table. A table currently used for training is protected from replacement. Read the [workflow guide](OWNER-WORKFLOWS.md) before updating records. Large files are limited to 12 tables, 10,000 rows and 150,000 cells in total, plus import and serialized-size limits. Up to 12 current routines, 250 including retired ones and 10,000 activity entries fit per discovery workspace.
 
 **Mark done** updates the local checklist only. **Reopen** reverses the completion. **Pause** suspends a routine. **Retire and remap** preserves its earlier activity while allowing a replacement. Model resets preserve this history. The activity log records the local action, routine, time and source row when applicable. It is editable by an authorized operator with access to the file and passphrase. It is unsuitable as an independent financial audit.
 
