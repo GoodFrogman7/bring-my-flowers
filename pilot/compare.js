@@ -18,11 +18,14 @@ function clearResults() {
   $('message').textContent = $('explain').textContent = $('heading').textContent = '';
   $('check').disabled = false;
   $('issues').replaceChildren();
+  $('instructions').replaceChildren();
+  $('instructions').open = false;
+  $('instructions').hidden = true;
   $('stats').replaceChildren();
   $('filter').value = 'all';
 }
 function reset() {
-  for (const id of ['staff','bot','date']) $(id).value = '';
+  for (const id of ['staff','bot','date','reviewHeaders']) $(id).value = '';
   clearResults();
 }
 const reviewLabels = {
@@ -31,7 +34,8 @@ const reviewLabels = {
   negative:'Negative amount. Ask the owner to check for a refund or credit.',
   gift:'Gift order. Confirm the payer.',
   'different-payer':'Payer and recipient differ. Check who owes the balance.',
-  'no-collection':'The instructions say to skip collection.',
+  'no-collection':'Check the instruction to skip collection.',
+  'cash-instruction':'A written request for money needs review. Confirm the amount with the owner.',
   'payment-note':'A note mentions payment. Verify the receipt with the owner.'
 };
 const rupees = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:0,maximumFractionDigits:2});
@@ -69,7 +73,10 @@ function review(bot, staff, example) {
     $('message').textContent = (!bot.rows.length ? 'Draft' : 'Shop list') + ' has no delivery rows. Review every entry in the other file before taking action.';
     $('message').hidden = false;
   }
-  const c = compareDeliverySheets(bot,staff,{crossIdCandidates:false});
+  const reviewHeaders = $('reviewHeaders').value.split(';').map(v=>v.trim()).filter(Boolean);
+  const c = compareDeliverySheets(bot,staff,{crossIdCandidates:false,reviewHeaders});
+  const manualRows = {staff:new Set(c.instructionRows.staff),bot:new Set(c.instructionRows.bot)};
+  const manualLabel = 'Read the written instructions in the original sheet before acting.';
   const paired = new Set(c.uniqueIdPairs.map(p => p.id));
   const repeated = new Set(c.duplicateIdGroups.map(g => g.id));
   for (const [side, sheet] of [['staff',staff],['bot',bot]]) {
@@ -78,8 +85,9 @@ function review(bot, staff, example) {
       const reason = !row.id ? 'Missing or unreadable ID' : repeated.has(row.id) ?
         'Repeated ID. Check every occurrence.' : side === 'staff' ? 'Missing from the draft' : 'Only in the draft';
       const flags = collectionReview(row);
-      issues.push({id:row.id,[side]:row,reason:[reason,...flags.map(f=>reviewLabels[f])].join(' '),
-        tags:flags.length ? ['identity','money'] : ['identity']});
+      const messages = [reason,...flags.map(f=>reviewLabels[f])], tags = flags.length ? ['identity','money'] : ['identity'];
+      if (manualRows[side].has(row.row)) { tags.push('notes'); messages.push(manualLabel); }
+      issues.push({id:row.id,[side]:row,reason:messages.join(' '),tags});
     }
   }
   const unresolved = issues.length;
@@ -99,8 +107,15 @@ function review(bot, staff, example) {
       if (field==='statedCollect' && p.collectionReview.some(f=>f==='conflict'||f==='invalid')) continue;
       notes.push(label + (m.comparison === 'different' ? ' differs.' : ' needs confirmation.'));
     }
+    if (manualRows.staff.has(p.staffRow.row) || manualRows.bot.has(p.botRow.row)) {
+      tags.push('notes');
+      notes.push(manualLabel);
+    }
     if (notes.length) issues.push({id:p.id,staff:p.staffRow,bot:p.botRow,reason:notes.join(' '),tags});
   }
+  // A long list of routine notes must not bury missing stops or cash conflicts.
+  const priority = item => item.tags.includes('identity') ? 0 : item.tags.includes('money') ? 1 : item.tags.includes('detail') ? 2 : 3;
+  issues.sort((a,b)=>priority(a)-priority(b));
   for (const [label,value,warn] of [['Shop rows',staff.rows.length],['Draft rows',bot.rows.length],
     ['Unique ID pairs',paired.size],['Unpaired rows, both lists',unresolved,true]]) {
     const stat = node('div','');
@@ -110,6 +125,17 @@ function review(bot, staff, example) {
   }
   $('explain').textContent = (example ? 'Fictional example · ' : '') + staff.date +
     ' · Review each unpaired row and flagged pair in the original files. Blank amounts need confirmation. Verify the date and every collection with the shop.';
+  const manual = $('instructions');
+  const total = c.instructionRows.staff.length + c.instructionRows.bot.length;
+  if (total) {
+    manual.hidden = false;
+    manual.append(node('summary','Review written instructions on ' + total + ' source row' + (total === 1 ? '' : 's')));
+    manual.append(node('p','Open these rows in the original files, even when both sheets agree. A warning can miss unfamiliar wording. Check any other free-text columns separately.'));
+    for (const [side,label] of [['staff','Shop'],['bot','Draft']]) {
+      const rows = c.instructionRows[side];
+      if (rows.length) manual.append(node('p',label + ' rows · ' + rows.join(', ')));
+    }
+  }
   render();
   $('results').hidden = false;
 }
@@ -175,5 +201,5 @@ $('check').onclick = () => compare(false);
 $('reset').onclick = reset;
 $('filter').onchange = () => { limit = 50; render(); };
 $('more').onclick = () => { limit += 50; render(); };
-for (const id of ['staff','bot','date']) $(id).oninput = clearResults;
+for (const id of ['staff','bot','date','reviewHeaders']) $(id).oninput = clearResults;
 window.addEventListener('pagehide', reset);

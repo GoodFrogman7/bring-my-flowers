@@ -36,6 +36,8 @@ export function headerRow(rows:Sheet){
   for(let i=0;i<Math.min(30,rows.length-1);i++){
     const h=rows[i]?.filter(Boolean) as string[]|undefined;
     if(!h?.length)continue;
+    // Retain an early multi-column header so extra cells below it cannot silently move the header down.
+    if(h.length>=2&&h.filter(s=>/\p{L}/u.test(s)&&s.length<=100).length>=2)return i;
     // Keep the first equally plausible heading. A blank in the next record
     // must not make a later data row look like a better header.
     const quality=h.filter(s=>s.length<=80&&/\p{L}/u.test(s)).length+unique(h).length;
@@ -44,13 +46,18 @@ export function headerRow(rows:Sheet){
   return row;
 }
 
-export function keepColumns(title:string,rows:Sheet,at:number,selected:number[]):Grid{
+export function keepColumns(title:string,rows:Sheet,at:number,selected:number[],rectangular=false):Grid{
   if(!rows[at]||!selected.length||new Set(selected).size!==selected.length||
     selected.some(i=>!Number.isInteger(i)||i<0||!rows[at][i]?.trim()))throw Error('Choose named, different columns.');
   const headers=selected.map(i=>rows[at][i]!);
   const out:DataRow[]=[];
   rows.forEach((r,i)=>{
-    if(i<=at||!r?.length)return;
+    if(i<=at||!r?.length||!r.some(v=>v===null||v?.trim()))return;
+    const header=rows[at];
+    if((rectangular&&r.length!==header.length)||r.slice(header.length).some(v=>v===null||v?.trim()))
+      throw Error(title+' · row '+(i+1)+' does not match the header width. Check separators, blank fields and the selected header.');
+    if(header.every((v,j)=>!v?.trim()||r[j]?.trim()===v.trim()))
+      throw Error(title+' · row '+(i+1)+' repeats the header. Review and remove the extra heading.');
     const cells=selected.map(j=>{
       if(r[j]===null)throw Error(title+' · row '+(i+1)+' contains a formula or unsupported format. Import values only.');
       return r[j]??'';
@@ -267,8 +274,36 @@ function setup(a:Archive,task:Task){
   return {table:task.table,target:task.target,inputs:[...task.inputs]};
 }
 
+// A bag of individual words cannot tell "replace" from "do not replace".
+// Decline ambiguous notes before shortening them into model features.
+const uncertain=/\b(?:not|never|no|neither|cancel(?:led|ed)?|resolved|fixed|repaired|solved|sorted|withdrawn|ignore|don t|do not|nahi|nahin|mat|instead|already|on hold|is fine|tested ok|working now|works now)\b|ठीक है|नहीं|मत कर|रद्द/u;
+function unclear(inputs:number[],cells:string[]){
+  return inputs.some(i=>{
+    const s=normalized(cells[i]||'');
+    return s.includes(' ')&&uncertain.test(s);
+  });
+}
+
+// If distinct features independently favor different classes, ask a human.
+// The cache is limited to terms in the current workspace vocabulary.
+export function reviewReader(m:Predictor){
+  const predict=classifier(m),seen=new Map<string,string|undefined>(),known=new Set(m.vocabulary);
+  return (keys:string[])=>{
+    const hint=predict(keys);
+    if(!hint)return null;
+    for(const k of keys){
+      if(!known.has(k))continue;
+      if(!seen.has(k))seen.set(k,predict([k])?.label);
+      const other=seen.get(k);
+      if(other&&other!==hint.label)return null;
+    }
+    return hint;
+  };
+}
+
 // Represent selected words and buckets, not source IDs, row order or the label.
-export function signals(t:Grid,inputs:number[],cells:string[]){
+export function signals(t:Grid,inputs:number[],cells:string[],forLabel=false){
+  if(!forLabel&&unclear(inputs,cells))return [];
   const tokens:string[]=[];
   for(const i of inputs){
     const prefix=t.headers[i]+': ',v=cells[i]?.trim();
@@ -318,13 +353,13 @@ export function correct(a:Archive,change:Lesson,at=new Date().toISOString()):Arc
   if(!r)throw Error('Check the source row.');
   const label=plain(change.label,64),prev=effective(a);
   if(!label&&(!prev.has(r.row)||change.label!==''))throw Error('No correction to undo.');
-  if(label&&(!normalized(label)||!signals(t,task.inputs,r.cells).length))throw Error('A label and usable signals are required.');
+  if(label&&(!normalized(label)||!signals(t,task.inputs,r.cells,true).length))throw Error('A label and usable signals are required.');
   if(label&&label===(prev.get(r.row)??r.cells[task.target]))throw Error('Choose a different label.');
   return refit({...a,changes:[...a.changes,{row:r.row,label,at}]});
 }
 export function scoreRow(a:Archive,cells:string[]){
   if(!a.task||!a.model)return null;
-  return classifier(a.model)(signals(a.tables[a.task.table],a.task.inputs,cells));
+  return reviewReader(a.model)(signals(a.tables[a.task.table],a.task.inputs,cells));
 }
 export function appendRecords(a:Archive,index:number,incoming:Grid):Archive{
   const old=a.tables[index],next=validateGrids([incoming])[0];
@@ -355,7 +390,7 @@ export function evaluate(a:Archive){
   [...groups.keys()].sort().forEach((key,i)=>(i%5===1?test:train).push(...groups.get(key)!));
   const m=fit(train);
   if(m.labels.length<2||!test.length)return null;
-  const read=classifier(m);
+  const read=reviewReader(m);
   let answered=0,correct=0;
   for(const ex of test){
     const pred=read(ex.features);

@@ -6,6 +6,8 @@ LocalDaybook turns a small business’s spreadsheets into a daily list of work t
 
 [Download LocalDaybook for offline use](https://raw.githubusercontent.com/GoodFrogman7/localdaybook/main/examples/LocalDaybook-workspace.zip). Extract the ZIP and open **Daylist.html** in a recent desktop Chrome or Edge. The preview uses fictional examples and keeps edits in memory. Use the [encrypted workspace](docs/PRIVATE-WORKSPACES.md) for work you want to keep.
 
+[Read the simulation results and pilot limits](docs/BUSINESS-READINESS.md). Check one workflow against an independent list with the owner. Keep the existing system in charge of orders, receipts and dispatch.
+
 **Try the print shop.** The job sheet says which runs are short. A second list says whether a customer approved the proof. Pick **Print shop**, inspect the rule and approve it. R14 needs attention. R16 has no matching proof. R18 has no count. Mark R14 done, then choose **Try the next list** and preview the update. Adding proof P3 makes R16 eligible without reopening R14.
 
 **Bring a different business.** Choose **Discover my data**. Type your own fields, paste a table or select a CSV, TSV or XLSX. Under **Work queue**, choose **Build my own check**. Show two examples, pick the differences that matter and check the results before approval. Questions about missing quantities and dates stay on the device.
@@ -25,9 +27,9 @@ A customer buys a gift. The shop's list and the driver's draft both say to colle
 
 1. [Download the offline example](https://raw.githubusercontent.com/GoodFrogman7/localdaybook/main/examples/LocalDaybook-review.zip), extract it and open `Compare-deliveries.html` in Chrome or Edge. No installation, account or shop files required.
 2. Choose **Try a gift order**. Look for order **G17**. The checker flags the instructions even though both amounts match.
-3. Choose **Compare corrected example**. In this fictional case the owner verified the receipt and corrected both lists to ₹0. The checker reads both revised spreadsheets and the warning clears.
+3. Choose **Compare corrected example**. In this fictional case the owner verified the receipt and corrected both lists to ₹0. The checker reads both revised spreadsheets and the payment warning clears. The instruction stays in the review list.
 
-The example builds two fictional Excel files in your browser and uses the [same checks](src/business/sheetTables.ts) as the file picker. The rules recognize some common English instructions. They can miss unfamiliar wording. Only the shop can confirm a payment or authorize delivery.
+The example builds two fictional Excel files in your browser and uses the [same checks](src/business/sheetTables.ts) as the file picker. The rules flag some English, Hindi and Hinglish payment instructions. Review all **Written instructions**, including rows without a payment warning. Add the shop’s other instruction headings before comparing. Only the shop can confirm a payment or authorize delivery.
 
 To rebuild the download from source, use Node 24, run `npm ci`, then `npm run demo:dispatch -- --review-example`. See the [comparison tests](tests/sheetComparison.test.ts) and [supervised trial guide](docs/SHADOW-CHECK.md).
 
@@ -49,6 +51,8 @@ The project began with a flower shop. Daylist is the local work desk. The option
 **[Encrypted workspaces and local queues](docs/PRIVATE-WORKSPACES.md)** · Run `npm run demo:dispatch`, extract `release/Daylist-vault.zip` and double-click **Open private workspace.cmd** with Node 24 installed. No external API or model is needed. In **Discover my data**, bring in tables, answer the questions and approve a routine to create local tasks. Anyone unlocking a vault can see its workspaces. Give unrelated owners separate vaults and system accounts.
 
 **[Private florist trial](docs/SHADOW-CHECK.md)** · Build with `npm run check:pilot`. On a prepared Windows computer open `Create review draft.cmd` to make a one-day draft from a fresh copy of the Master. Open `release/Daylist/Compare-deliveries.html` to compare two lists offline. Keep the shop in charge of delivery and payments.
+
+**Test unfamiliar businesses.** After installing dependencies, run `npm run test:import` for field mappings, `npm run test:business` for changing operational lists, and `npm run test:notes -- --transfer` for difficult payment language. The last command reports misses and false alarms. [Commands, criteria and interpretation](docs/BUSINESS-READINESS.md).
 
 **Test safely:** `npm run sandbox:pilot` runs all regression tests and a separate synthetic 10-day rehearsal with 950 fictional subscriber records. Append `-- --model` to also test an installed local model. [What the simulation measures and misses](docs/DAYLIST.md#synthetic-rehearsal). This is distinct from `npm run sandbox`, which reads a production database to make a copy.
 

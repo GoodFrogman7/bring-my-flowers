@@ -6,9 +6,16 @@ import {addDays} from './dates';
 export const clean=(s:string)=>s.replace(/([a-z])([A-Z])/g,'$1 $2').normalize('NFKC').toLowerCase()
   .replace(/[^\p{L}\p{M}\d]+/gu,' ').trim();
 const sensitive=/\b(password|secret|bank|email|e mail|phone|address|mobile|contact|whatsapp|ssn|token|tax|aadhaar|name|passport|credit card|account number)\b|नाम|फोन|पता/;
-export const halted=/\b(paused|pause|closed|cancelled|canceled|cancel|blocked|suspended|inactive|delivered|void|hold|held|rejected|completed|complete|deleted|resolved|finished|done|stopped|archived|frozen|voided|refunded|deactivated|halted|not active|do not|onhold)\b|बंद|रुका|स्थगित/;
-export const stateHeader=/\b(status|stage|state|phase|queue|disposition)\b|स्थिति/;
-export const okStage=(s:string)=>!!clean(s)&&s.length<=80&&!halted.test(clean(s));
+export const halted=/\b(paused|pause|closed|cancelled|canceled|cancel|blocked|suspended|inactive|delivered|void|hold|held|rejected|completed|complete|deleted|resolved|finished|done|stopped|archived|frozen|voided|refunded|deactivated|halted|stop|stopping|denied|declined|forbidden|failed|invalid|expired|revoked|unapproved|not (?:active|approved|cleared|allowed|authorized|permitted|verified|ready)|do not|onhold)\b|बंद|रुका|स्थगित|रद्द|रोकें/;
+// An explicit sign-off is a gate. An "Approval ID" can be a lookup key.
+export const stateHeader=/\b(status|stage|state|phase|queue|disposition)\b|\b(?:approval|sign ?off|authori[zs]ation|verification)$|स्थिति|अनुमति$/;
+export const okStage=(s:string)=>!!clean(s)&&s.length<=80&&!/[\p{Cf}?？]/u.test(s)&&!halted.test(clean(s));
+// A secondary status is evidence only if explicitly affirmative. The primary
+// stage can still be Pending when the owner is routing a follow-up task.
+export const clearStatus=(s:string)=>okStage(s)&&/^(?:active|open|clear|cleared|approved|authorized|authorised|verified|confirmed|valid|ready|released|allowed|yes|ok|paid|in progress|स्वीकृत|सक्रिय)$/u.test(s.normalize('NFKC').toLowerCase().trim());
+export const validProof=(header:string,value:string)=>okStage(value)&&
+  (!/\b(approval|release status|sign ?off|authorization|authorisation|verification)\b|अनुमति$/.test(clean(header))||clearStatus(value));
+export const collisionKey=(s:string)=>s.normalize('NFKC').replace(/\p{Cf}/gu,'').trim().toLowerCase();
 export const usableColumn=(h:string)=>!sensitive.test(clean(h));
 export const stableKey=(s:string)=>{
   const v=s.normalize('NFKC').trim().toLowerCase();
@@ -81,7 +88,8 @@ export function validateWorkflow(tables:Grid[],table:number,id:number,raw?:Workf
   if(!Number.isInteger(to)||!ref||to===table||key===verify)throw Error('Choose another table and separate key and approval fields.');
   column(t,field);column(ref,key);column(ref,verify);
   const value=plain(expected,80);
-  if(!okStage(value)||!fieldValues(ref,verify).includes(value))throw Error('Choose a confirmed, active value observed on the supporting list.');
+  if(!validProof(ref.headers[verify],value)||
+      !fieldValues(ref,verify).includes(value))throw Error('Choose a confirmed, active value observed on the supporting list.');
   return {task,all,link:{field,table:to,key,verify,expected:value}};
 }
 
@@ -120,9 +128,9 @@ export function compileWorkflow(tables:Grid[],table:number,workflow:Workflow,tod
   const {all,link}=workflow,source=tables[table];
   const index=new Map<string,DataRow|null>();
   const ref=link?tables[link.table]:undefined;
-  const statuses=ref?.headers.flatMap((h,i)=>stateHeader.test(clean(h))?[i]:[])??[];
+  const statuses=ref?.headers.flatMap((h,i)=>i!==link?.verify&&stateHeader.test(clean(h))?[i]:[])??[];
   if(link&&ref)for(const row of ref.rows){
-    const key=stableKey(row.cells[link.key]);
+    const key=collisionKey(row.cells[link.key]);
     if(key)index.set(key,index.has(key)?null:row);
   }
   return (cells:string[]):Match=>{
@@ -138,7 +146,7 @@ export function compileWorkflow(tables:Grid[],table:number,workflow:Workflow,tod
     if(!found||found.cells[link.key]!==id)return {state:'held',
       reason:(found===null?'Duplicate key in ':'Missing exact match in ')+ref.title+' · '+ref.headers[link.key]};
     const linkedRow=found.row;
-    if(found.cells[link.verify]!==link.expected||statuses.some(i=>!okStage(found.cells[i])))
+    if(found.cells[link.verify]!==link.expected||!validProof(ref.headers[link.verify],found.cells[link.verify])||statuses.some(i=>!clearStatus(found.cells[i])))
       return {state:'held',reason:'Verify '+ref.title+' · '+ref.headers[link.verify]+' and status',linkedRow};
     return {state:'match',linkedRow};
   };

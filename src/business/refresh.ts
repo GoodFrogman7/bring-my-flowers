@@ -1,6 +1,6 @@
 import type {Origin} from './ownerInput';
 import {Archive,DataRow,Grid,validateGrids} from './discovery';
-import {stableKey,usableColumn} from './workflow';
+import {stableKey,collisionKey,usableColumn} from './workflow';
 
 export type RefreshState={table:number;key:number;before:Grid;at:string;origins?:Origin[]};
 export function requiredKeys(a:Archive,index:number){
@@ -34,8 +34,22 @@ export function reviewRefresh(a:Archive,index:number,incoming:Grid,key:number){
   if(order.includes(-1)||next.headers.length!==order.length)
     throw Error('Use the same column names. Column order can change. Check the selection and any renamed fields.');
   const aligned={...next,headers:current.headers,rows:next.rows.map(r=>({row:r.row,cells:order.map(n=>r.cells[n])}))};
-  const old=byKey(current,key),fresh=byKey(aligned,key);
+  const fresh=byKey(aligned,key),old=new Map<string,DataRow>();
   const unchanged:DataRow[]=[],revised:DataRow[]=[],added:string[]=[],changed:string[]=[],removed:string[]=[];
+  // Quarantined old rows can leave only in a reviewed full replacement.
+  // No ambiguous ID can transfer a prior completion to its clean successor.
+  const counts=new Map<string,number>();
+  for(const r of current.rows){
+    const k=collisionKey(r.cells[key]);counts.set(k,(counts.get(k)??0)+1);
+  }
+  let recovered=false;
+  for(const r of current.rows){
+    const k=stableKey(r.cells[key]);
+    if(!k||counts.get(k)!==1){
+      removed.push('Prior row '+r.row+' · '+(r.cells[key]||'missing ID'));
+      if(k&&fresh.get(k)?.cells[key]===r.cells[key])recovered=true;
+    }else old.set(k,r);
+  }
   const last=current.rows[current.rows.length-1].row;
   let cursor=Math.max(last,a.highWater?.[index]??0);
   for(const [id,r] of fresh){
@@ -48,7 +62,7 @@ export function reviewRefresh(a:Archive,index:number,incoming:Grid,key:number){
     }
   }
   for(const [id,r] of old)if(!fresh.has(id))removed.push(r.cells[key]);
-  if(!unchanged.length&&!changed.length)throw Error('No IDs overlap. Check the destination or start a separate workspace.');
+  if(!unchanged.length&&!changed.length&&!recovered)throw Error('No IDs overlap. Check the destination or start a separate workspace.');
   const rows=unchanged.sort((a,b)=>a.row-b.row).concat(revised);
   const tables=validateGrids(a.tables.map((t,i)=>i===index?{...current,rows}:t));
   const highWater={...a.highWater,[index]:cursor};

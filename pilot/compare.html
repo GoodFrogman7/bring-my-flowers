@@ -14,6 +14,9 @@ input::file-selector-button,button,select,input[type=date]{font:inherit;padding:
 input[type=date]{margin-left:8px}button{margin:0}button.primary{background:#134c3c;color:white;border-color:#134c3c;font-weight:600}
 button:hover{box-shadow:0 0 0 2px #9dbfb2}button:disabled{opacity:.45;cursor:default}button.plain{border:none;text-decoration:underline;background:none}
 #message{background:#fff0d8;padding:14px;border-left:4px solid #974314;color:#703117;max-width:none;margin-top:22px}
+#reviewHeaders{display:block;width:100%;max-width:650px;margin:8px 0;padding:9px;border:1px solid #84a297;border-radius:5px;font:inherit;color:inherit}
+#instructions{background:#fff3dc;padding:12px;margin:16px 0}
+#instructions p{margin:9px 0;overflow-wrap:anywhere}
 #results{margin-top:26px;border-top:1px solid #b6cec3;padding-top:25px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0 26px}
 .stat{padding:14px 16px;background:#e7f0e9;border-radius:6px;font-size:14px}.stat b{display:block;font:30px Georgia;margin-bottom:6px}
@@ -33,6 +36,10 @@ button:hover{box-shadow:0 0 0 2px #9dbfb2}button:disabled{opacity:.45;cursor:def
 <label>1 &nbsp; Shop’s reference sheet<input type="file" id="staff" accept=".xlsx"></label>
 <label>2 &nbsp; Software draft<input type="file" id="bot" accept=".xlsx"></label>
 </section>
+<details><summary>Does your shop use other headings for instructions?</summary>
+<p>Notes, remarks, messages and instructions are included automatically. Add other column names here to bring every nonblank entry into the owner’s review. These columns never change amounts.</p>
+<label>Extra headings, separated by a semicolon
+<input id="reviewHeaders" type="text" autocomplete="off" maxlength="500" placeholder="For example, Counter log; Dispatch memo"></label></details>
 <div class="row"><label>Delivery date <input type="date" id="date" required></label><div class="row"><button id="reset" class="plain">Clear</button><button id="example">Try an example</button><button id="gift">Try a gift order</button><button id="check" class="primary">Compare lists</button></div></div>
 <aside id="scenario" hidden>
 <strong>Fictional order G17 · A gift for someone else</strong>
@@ -42,14 +49,15 @@ button:hover{box-shadow:0 0 0 2px #9dbfb2}button:disabled{opacity:.45;cursor:def
 <p id="message" role="status" hidden></p>
 <section id="results" hidden aria-live="polite">
 <div id="stats" class="stats"></div>
-<div class="row"><h2 id="heading">Items for review</h2><select aria-label="Filter results" id="filter"><option value="all">All checks</option><option value="identity">Missing or repeated IDs</option><option value="detail">Delivery details</option><option value="money">Collection checks</option></select></div>
+<div class="row"><h2 id="heading">Items for review</h2><select aria-label="Filter results" id="filter"><option value="all">All checks</option><option value="identity">Missing or repeated IDs</option><option value="detail">Delivery details</option><option value="money">Collection checks</option><option value="notes">Written instructions</option></select></div>
 <p class="small" id="explain"></p>
+<details id="instructions" hidden></details>
 <table><thead><tr><th scope="col">Order ID</th><th scope="col">Shop row<br>To collect</th><th scope="col">Draft row<br>To collect</th><th scope="col">Check in the workbooks</th></tr></thead><tbody id="issues"></tbody></table>
 <button id="more" hidden>Show more rows</button>
 </section>
 <details><summary>Which spreadsheets work here?</summary>
 <p>Use two trusted Excel .xlsx files up to 12 MB each. Each should have one delivery table with ID, Name, and a Collect, Amount to Collect, Flower 1 or Final Number of Delivery column. Save formulas after recalculating in Excel first. Use YYYY-MM-DD in both filenames so the checker can verify the day. Check dates manually for unrecognized filenames.</p>
-<p>Only IDs present once in each list are paired. If two collection amounts in one row disagree, check the listed cells. The checker also flags some English gift, prepaid and no-collection instructions when the amount is nonzero or unknown. It can miss unfamiliar wording. Verify the payer and the actual receipt with the shop. The separate Payment column cannot establish who paid.</p></details>
+<p>Only IDs present once in each list are paired. If two collection amounts in one row disagree, check the listed cells. The checker flags some English, Hindi and Hinglish payment and gift notes. It also flags possible requests for cash against a zero collection amount. Review every instruction with the owner, including unfamiliar wording. Verify the payer and the actual receipt with the shop. The separate Payment column cannot establish who paid.</p></details>
 </main>
 <footer>Files are read in this tab. This page has no network access or saved workspace. Clear the results before sharing your screen.</footer>
 <script>/* REVIEW_JS */</script>

@@ -31,7 +31,7 @@ export interface DeliveryWorkbook {
 }
 
 const text=(value:unknown)=>String(value??'').trim().replace(/\s+/g,' ');
-const key=(value:unknown)=>text(value).toLowerCase().replace(/[^a-z0-9]/g,'');
+const key=(value:unknown)=>text(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
 const normalizedName=(value:unknown)=>text(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 // String IDs retain leading zeros and large digits. Never pass IDs through Number().
 const normalizedId=(value:unknown)=>String(value??'').trim() || null;
@@ -118,14 +118,44 @@ function collectMoney(fields:Record<string,ComparisonCell>):ComparisonMoney {
   return {...readings[0],cells:readings.flatMap(r=>r.cells)};
 }
 
-type CollectionFlag='conflict'|'invalid'|'negative'|'gift'|'no-collection'|'payment-note'|'different-payer';
-const instructionField=/^(?:type|ordertype|remarks?|notes?|(?:extra|delivery|driver)?instructions?|paymentstatus|finalnumberofdelivery)$/;
+type CollectionFlag='conflict'|'invalid'|'negative'|'gift'|'no-collection'|'cash-instruction'|'payment-note'|'different-payer';
+const instructionField=/^(?:type|ordertype|paymentstatus|finalnumberofdelivery|.*(?:remarks?|notes?|instructions?|comments?|messages?|directions?|निर्देश|टिप्पणी|नोट))$/u;
+const evidence=(cell:ComparisonCell)=>!!(cell.error||cell.formula||!empty(cell));
+
+// List source row numbers even when text is unfamiliar, unpaired or duplicated.
+// Never depend on a language match to decide which instructions the owner sees.
+function instructionRows(sheet:DeliveryWorkbook,extra:Set<string>){
+  return sheet.rows.filter(row=>Object.entries(row.fields).some(([key,cell])=>{
+    const field=key.split('#')[0];
+    if(!evidence(cell))return false;
+    if(extra.has(field))return true;
+    if(!instructionField.test(field))return false;
+    return !['type','ordertype','finalnumberofdelivery'].includes(field)||typeof cell.value==='string'||!!(cell.error||cell.formula);
+  })).map(row=>row.row);
+}
+
+// An instruction is a reason to look at evidence, never a transaction.
+// Normalize punctuation and format marks before matching common shop wording.
+const instructionText=(s:string)=>s.normalize('NFKC').replace(/\p{Cf}/gu,'').toLowerCase()
+  .replace(/[\u2010-\u2015_-]/g,' ').replace(/\s+/g,' ').trim();
+const waiveCash=/(?:\b(?:no (?:money|cash|cod|charge)|zero cod|(?:hold|skip|stop|avoid) (?:cash|collection|payment)|(?:don['’]?t|do not|never) (?:ask for|accept|take) (?:money|cash|payment)|(?:collect|charge|pay) nothing|nothing (?:to pay|due)|not to be collected|(?:paisa|paise|pese|payment|cash|collect) (?:mat|nahi|nahin|na)\b)|(?:पैस[ेा]|रकम|भुगतान|राशि)\s+(?:नहीं|मत|न )|(?:cod|₹)\s*(?:amount\s*)?[:=]?\s*0(?:\.00?)?(?![\d.]))/iu;
+const paymentRemark=/\b(?:money|amount|received|collecting|cash|waive[ds]?|complimentary|covered the (?:cost|bill|full cost)|charg(?:ing|ed)|qr|hisaab|hisab|pre ?paid|upi|g ?pay|paytm|phonepe|settled|receipt|advance|payment|transfer(?:red)?|refunded?|paid|bill settled|(?:qr|card|cash|online) (?:done|received|confirmed|sent)|(?:sender|buyer|recipient) (?:owes|handled|paid))\b|हिसाब|नकद|पेमेंट|लेना\s+नहीं|नहीं\s+लेना|भुगतान|राशि प्राप्त|पैसे (?:मिल|आ)|अग्रिम|पैसा मिल/iu;
+const requestCash=/\b(?:collect(?:ed)?|charge|take|pay|cod|cash due|amount due|payment due|balance (?:still )?(?:due|outstanding)|recover|to be collected)\b|(?:₹|रुपये|\p{Nd}).{0,20}(?:due|लेना|लेने|बाकी)/iu;
+const giftNote=/\bgift(?:ed|ing)?\b|गिफ़?्ट|उपहार|\b(?:surprise|birthday|anniversary) present\b/iu;
+
+function asksForCash(s:string) {
+  // A waiver in one clause must not suppress a new request in another.
+  return s.split(/[;!?।]|[.](?!\d)|\b(?:but|then|however)\b/iu).some(part=>{
+    const rest=part.replace(/\b(?:collect|charge|cod|take)(?:\s+amount)?\s*[:=]?\s*(?:₹|inr|rs)?\s*0(?:\.0{1,2})?(?![\d.,])/g,'');
+    return requestCash.test(rest)&&!stopCollection.test(rest)&&!waiveCash.test(rest);
+  });
+}
 
 /** Both sheets can copy the same mistake. Flag the instruction for a human,
  * without treating a remark as a receipt or altering either stated amount. */
 export function collectionReview(...rows:ComparisonRow[]):CollectionFlag[] {
   const flags=new Set<CollectionFlag>();
-  if(rows.every(row=>row.money.statedCollect.cents===0))return [];
+  const zero=rows.every(row=>row.money.statedCollect.cents===0);
   for(const {fields,money} of rows) {
     if(money.statedCollect.state==='ambiguous')flags.add('conflict');
     if(money.statedCollect.state==='invalid')flags.add('invalid');
@@ -133,15 +163,24 @@ export function collectionReview(...rows:ComparisonRow[]):CollectionFlag[] {
     const payers=new Set<string>(),recipients=new Set<string>();
     for(const [column,cell] of Object.entries(fields)) {
       const field=column.split('#')[0];
-      const note=text(cell.value);
+      const note=instructionText(text(cell.value));
+      if(zero){
+        if(instructionField.test(field)&&asksForCash(note))
+          flags.add('cash-instruction');
+        continue;
+      }
       if(note && /^(?:payer|buyer)(?:name)?$/.test(field))payers.add(note.toLowerCase());
       if(note && /^recipient(?:name)?$/.test(field))recipients.add(note.toLowerCase());
       if((field==='gift'||field==='isgift') && /^(?:true|yes|y|1|gift)$/i.test(note))flags.add('gift');
       if(!note||!instructionField.test(field))continue;
-      if(/\bgift(?:ed|ing)?\b/i.test(note))flags.add('gift');
-      if(stopCollection.test(note))flags.add('no-collection');
-      if(/\b(?:pre[ -]?paid|already paid|paid (?:in full|by|via|through|online)|fully paid|(?:upi|gpay) (?:confirmed|received))\b/i.test(note)
-          || /^paid$/i.test(note))flags.add('payment-note');
+      if(giftNote.test(note))flags.add('gift');
+      if(stopCollection.test(note)||waiveCash.test(note))flags.add('no-collection');
+      // A simple "not paid yet" supports a positive balance. A question or
+      // contradictory note such as "not paid? check first" still needs review.
+      if(field!=='finalnumberofdelivery' && /\b(?:collect|charge|take|cod)\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*\d/i.test(note)&&asksForCash(note))
+        flags.add('cash-instruction');
+      const remaining=note.replace(/\b(?:not paid yet|not yet paid|no payment (?:due|required|to be collected)|no cash|no money|cash on delivery|cash due as listed)\b/g,'');
+      if(paymentRemark.test(remaining))flags.add('payment-note');
     }
     if(payers.size&&recipients.size&&new Set([...payers,...recipients]).size>1)flags.add('different-payer');
   }
@@ -184,7 +223,9 @@ export function parseDeliveryBytes(bytes:Uint8Array, source:DeliveryWorkbook['so
       throw new Error(`Repeated delivery header at ${table.sheetName}!${position+1}:${position+1}; stacked tables or versions must be separated before comparison.`);
     }
     const fields=Object.fromEntries(table.headers.map(h=>[h.key,cellAt(sheet,table.sheetName,h.column,position)]));
-    if(['id','name','phnumber','phone','address'].every(k=>empty(fields[k])))continue;
+    // Preserve orphaned notes and amounts for review, including total lines.
+    // They have no ID so they cannot enter paired totals.
+    if(!Object.values(fields).some(evidence))continue;
     rows.push({row:position+1,ref:`${table.sheetName}!${position+1}:${position+1}`,
       id:fields.id.error?null:normalizedId(fields.id.value),name:text(fields.name.value),fields,
       money:{pack:money(fields.pack),revenue:money(fields.revenue),statedCollect:collectMoney(fields),paymentColumn:money(fields.payment)}});
@@ -216,7 +257,12 @@ function candidateEvidence(bot:ComparisonRow,staff:ComparisonRow) {
     revenue:moneyDifference(bot.money.revenue,staff.money.revenue),statedCollect:moneyDifference(bot.money.statedCollect,staff.money.statedCollect)};
 }
 
-export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkbook,options:{crossIdCandidates?:boolean}={}) {
+export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkbook,options:{crossIdCandidates?:boolean;reviewHeaders?:string[]}={}) {
+  // Owner-selected headings are for mandatory reading only. Their semantics
+  // are unknown, so selecting one cannot alter the calculated collection.
+  const extra=new Set((options.reviewHeaders??[]).map(key));
+  const known=new Set([...bot.table.columns,...staff.table.columns].map(c=>c.key.split('#')[0]));
+  for(const h of extra)if(!h||!known.has(h))throw Error('An extra review heading was not found in either list. Check the column names.');
   if(bot.date&&staff.date&&bot.date!==staff.date)throw new Error(`Cannot compare different plan dates: ${bot.date} and ${staff.date}`);
   const bg=groups(bot.rows),sg=groups(staff.rows),allIds=new Set([...bg.keys(),...sg.keys()]);
   const duplicateIdGroups:Array<{id:string;botRows:ComparisonRow[];staffRows:ComparisonRow[]}> = [];
@@ -259,6 +305,7 @@ export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkboo
   return {schemaVersion:1,type:'delivery_plan_comparison',generatedAt:new Date().toISOString(),date:bot.date??staff.date,
     interpretation:'Workbook plan agreement only. Neither staff authorship/final approval nor completed delivery/payment is inferred. Cross-ID candidates remain unresolved, not matched.',
     bot,staffReference:staff,
+    instructionRows:{staff:instructionRows(staff,extra),bot:instructionRows(bot,extra)},
     metrics:{botRows:bot.rows.length,staffRows:staff.rows.length,sharedIdRows,uniquelyPairedRows:uniqueIdPairs.length,
       idPresenceOverlap:bot.rows.length+staff.rows.length?2*sharedIdRows/(bot.rows.length+staff.rows.length):null,
       duplicateIdGroups:duplicateIdGroups.length,duplicateOrAmbiguousBotRows:duplicateIdGroups.reduce((n,g)=>n+g.botRows.length,0),

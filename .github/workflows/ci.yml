@@ -24,3 +24,7 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:sandbox
+      - run: npm run test:business -- 1729 12 64 1
+      - run: npm run test:import
+      - run: npm run test:notes
+      - run: npm run test:notes -- --holdout

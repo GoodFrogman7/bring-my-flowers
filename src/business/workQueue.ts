@@ -2,7 +2,7 @@
  * payment or dispatch, or execute instructions from a spreadsheet. */
 import type {Archive,Grid} from './discovery';
 import {isoDay,plain} from './studioImport';
-import {clean,halted,stateHeader,okStage,usableColumn,stableKey,units as number,businessDay,validateWorkflow,
+import {clean,clearStatus,collisionKey,stateHeader,validProof,usableColumn,stableKey,units as number,businessDay,validateWorkflow,
   compileWorkflow,Workflow} from './workflow';
 export {usableColumn} from './workflow';
 
@@ -30,7 +30,7 @@ export function choices(t:Grid,col:number){
   const stages=new Set<string>();
   for (const row of t.rows) {
     const v=row.cells[col];
-    if(okStage(v)) stages.add(v);
+    if(validProof(t.headers[col],v)) stages.add(v);
     if(stages.size>60)return [];
   }
   return [...stages];
@@ -114,7 +114,7 @@ export function runQueue(a:Archive,r:Rule,today=businessDay(r.zone),ruleNumber?:
   const add=(msg:string,n:number)=>{if(!held.has(msg))held.set(msg,[]);held.get(msg)!.push(n);};
   const otherStates=options(t,'status').filter(i=>i!==r.status);
   const key=stableKey;
-  for(const row of t.rows){const k=key(row.cells[r.id]);counts.set(k,1+(counts.get(k)??0));}
+  for(const row of t.rows){const k=collisionKey(row.cells[r.id]);counts.set(k,1+(counts.get(k)??0));}
   let other=0;
   for(const {row,cells:c} of t.rows) {
     const k=key(c[r.id]);
@@ -122,8 +122,9 @@ export function runQueue(a:Archive,r:Rule,today=businessDay(r.zone),ruleNumber?:
     if(r.status!==-1){
       if(!c[r.status]) {add('No status',row);continue;}
       if(c[r.status]!==r.stage) {other++;continue;}
+      if(!validProof(t.headers[r.status],c[r.status])){add('Stage needs review',row);continue;}
     }
-    if(otherStates.some(i=>!c[i]||halted.test(clean(c[i])))){add('Missing or conflicting secondary status',row);continue;}
+    if(otherStates.some(i=>!clearStatus(c[i]))){add('Missing or conflicting secondary status',row);continue;}
     if(r.kind==='due'){
       const day=date(c[r.value]);
       if(!day){needsInput?.add(row);add('Missing or invalid due date',row);continue;}
@@ -142,11 +143,11 @@ export function runQueue(a:Archive,r:Rule,today=businessDay(r.zone),ruleNumber?:
   return {active,finished,held:[...held].map(([reason,rows])=>({reason,rows})),other};
 }
 
-export function operate(a:Archive,action:Action):Archive {
+export function operate(a:Archive,action:Action,now=new Date()):Archive {
   const rules=a.routines??[],journal=a.journal??[];
   const {event}=action;
   if(journal.length>=10000)throw Error('The activity log is full. Preserve the vault and start a new workspace.');
-  const at=new Date().toISOString();
+  const at=now.toISOString();
   let number=action.number??0,row=0,routines=rules;
   let linkedRow:number|undefined;
   if(event==='enable'){
@@ -168,7 +169,7 @@ export function operate(a:Archive,action:Action):Archive {
       routines=rules.map(x=>x===r?{...r,enabled:!r.enabled}:x);
     } else if(r.enabled&&(event==='done'||event==='reopen')){
       row=action.row??0;
-      const day=businessDay(r.zone),q=runQueue(a,r,day,number);
+      const day=businessDay(r.zone,now),q=runQueue(a,r,day,number);
       if(!(event==='done'?q.active:q.finished).includes(row)) throw Error('That task is not available.');
       if(event==='done'&&r.workflow?.link){
         const cells=a.tables[r.table].rows.find(x=>x.row===row)!.cells;

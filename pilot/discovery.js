@@ -7,9 +7,8 @@ import {todayIST,addDays} from '../src/business/dates';
 import {words,replyLanguage,say} from '../src/business/dayLanguage';
 import {headerRow,keepColumns,newArchive,inspectTables,suggestTask,candidate,inputAllowed,
   startTraining,correct,signals,effective,appendRecords,evaluate,watchList,toggleWatch} from '../src/business/discovery';
-import {resetModel} from '../src/business/discovery';
+import {resetModel,reviewReader} from '../src/business/discovery';
 import {understand,queues,choices,runQueue,validateRule,operate,usableColumn} from '../src/business/workQueue';
-import {classifier} from '../src/business/fitLocal';
 
 function sample(){
   const jobs=[['Ticket ID','Device','Issue','Team','Stage','Due date']];
@@ -111,10 +110,10 @@ export function discoveryLab(ui){
   function recommended(header){
     return Array.from(header??[],h=>!!h&&usableColumn(h)&&!/phone|mobile|contact|address|email|password|token|secret|aadhaar|फोन|पता/i.test(h));
   }
-  function add(title,grid){
+  function add(title,grid,rectangular=false){
     if(inputs.length>=12)throw Error('Use up to twelve tables.');
     const at=headerRow(grid);
-    inputs.push({title,grid,at,picks:recommended(grid[at])});
+    inputs.push({title,grid,at,rectangular,picks:recommended(grid[at])});
   }
   async function readFiles(files){
     const before=inputs.length;
@@ -126,13 +125,13 @@ export function discoveryLab(ui){
         if(/\.xlsx$/i.test(file.name)){
           for(const tab of readExcel(bytes,true))add(file.name+' · '+tab.name,tab.read());
         }else if(/\.(csv|tsv)$/i.test(file.name)){
-          add(file.name,readDelimited(new TextDecoder('utf-8',{fatal:true}).decode(bytes),/\.csv$/i.test(file.name)?',':'\t'));
+          add(file.name,readDelimited(new TextDecoder('utf-8',{fatal:true}).decode(bytes),/\.csv$/i.test(file.name)?',':'\t'),true);
         }else throw Error('Use Excel XLSX, CSV or TSV.');
       }
       show(mode);
     }catch(e){inputs.length=before;throw e;}
   }
-  const project=s=>keepColumns(s.title,s.grid,s.at,s.picks.flatMap((yes,i)=>yes?[i]:[]));
+  const project=s=>keepColumns(s.title,s.grid,s.at,s.picks.flatMap((yes,i)=>yes?[i]:[]),s.rectangular);
   function sourceCard(s){
     const remove=link('Remove',()=>{inputs=inputs.filter(t=>s!==t);show(mode);});
     const card=box(spread(section(s.title),remove));
@@ -179,7 +178,7 @@ export function discoveryLab(ui){
     const paste=node('textarea');paste.placeholder='Include column headings';paste.rows=4;paste.spellcheck=false;
     const addPasted=button('Add table',()=>{
       if(!paste.value.trim()||paste.value.length>1000000)throw Error('Paste a table of up to 1 million characters.');
-      add('Table '+(inputs.length+1),readDelimited(paste.value,paste.value.includes('\t')?'\t':','));show(mode);
+      add('Table '+(inputs.length+1),readDelimited(paste.value,paste.value.includes('\t')?'\t':','),true);show(mode);
     });
     const left=stack(box(heading(refresh?'Refresh an existing list':append?'Add to one existing table':'No template required'),
       append?label('Destination',which):label('Business name',business),
@@ -381,7 +380,7 @@ export function discoveryLab(ui){
     const predict=()=>{
       const values=t.headers.map(()=>'');
       for(const [,control,i] of inputs)values[i]=control.value;
-      const hint=classifier(m)(signals(t,archive.task.inputs,values));
+      const hint=reviewReader(m)(signals(t,archive.task.inputs,values));
       trial={values};
       out.replaceChildren(hint?bold('Suggestion: '+hint.label):bold('No reliable suggestion'),
         small(hint?'Strongest signals: '+hint.factors.join(' · '):'Check the training examples or try more familiar inputs.'));
@@ -619,7 +618,7 @@ export function discoveryLab(ui){
       page.append(box(heading('Choose a learning task first'),button('Set up model →',()=>show('model'),'primary')));return;
     }
     const {table,target,inputs}=archive.task;
-    const t=archive.tables[table],current=effective(archive),predict=classifier(archive.model);
+    const t=archive.tables[table],current=effective(archive),predict=reviewReader(archive.model);
     const match=select([['waiting','Needs a label'],['watched','Watched cases'],['corrected','Your corrections'],['all','All source rows']],filter);
     match.setAttribute('aria-label','Filter cases');
     const monitored=new Map();
@@ -659,7 +658,7 @@ export function discoveryLab(ui){
         if(known)card.append(bold('Label: '+known));
         else if(guess)card.append(div('sfBox',bold('Suggestion: '+guess.label),small('Signals: '+guess.factors.join(' · ')),
           link('Use suggestion',()=>{edit.value=guess.label;edit.focus();})));
-        else card.append(small('No suggestion yet. Add your own label if you know the answer.'));
+        else card.append(small('Review this record. Missing, unfamiliar or conflicting information can prevent a suggestion. Enter a confirmed label if known.'));
         card.append(label('Decision for row '+r.row,edit),bar);
         cards.append(card);
       }

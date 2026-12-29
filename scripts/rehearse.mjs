@@ -44,7 +44,7 @@ function stage(){
     'pilot/Start here.txt','pilot/open.cmd','pilot/app.js','pilot/excel.js',
     'pilot/import.js','pilot/operations.js','pilot/studio.js','pilot/discovery.js','pilot/workflow.js','scripts/daylist.ts','scripts/daylistStore.ts',
     'scripts/local-agent-demo.ts','scripts/local-ai-acceptance.ts','scripts/build-dispatch.mjs',
-    'scripts/check-daylist.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',
+    'scripts/check-daylist.mjs','scripts/check-review.mjs','scripts/rehearsal-network.cjs','scripts/pilot-score.ts',
     'scripts/compare-del-sheets.ts','scripts/sheet-accuracy.ts','scripts/rehearsal.ts','scripts/daylist-probe.ts']){
     const from=join(root,path);
     if(!lstatSync(from).isFile() || realpathSync(from)!==join(realpathSync(root),path)) throw Error('Expected a regular input file: '+path);
@@ -144,6 +144,7 @@ try {
     run('Check HTTP approval, retry and final download',[tsnode,'scripts/local-agent-demo.ts','--pilot-check']);
   }
   run('Build Daylist in the sandbox',['scripts/build-dispatch.mjs']);
+  run('Test the comparison page with synthetic workbooks',['scripts/check-review.mjs']);
   run('Test the portable package across a restart',['scripts/check-daylist.mjs']);
   run('Simulate ten consecutive operating days',[tsnode,'scripts/rehearsal.ts',String(seed)]);
   const read=name=>JSON.parse(readFileSync(join(dir,name),'utf8'));
