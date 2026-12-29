@@ -78,14 +78,11 @@ function money(cell:ComparisonCell|undefined):ComparisonMoney {
   if(cents>BigInt(Number.MAX_SAFE_INTEGER)||cents<BigInt(Number.MIN_SAFE_INTEGER)) return {state:'invalid',amount:null,cents:null,cells};
   return {state:'known',amount:Number(cents)/100,cents:Number(cents),cells};
 }
-function collectMoney(fields:Record<string,ComparisonCell>):ComparisonMoney {
-  const status=fields.finalnumberofdelivery;
-  const explicit=fields.collect??fields.amounttocollect;
-  const readings:ComparisonMoney[]=[];
-  if(explicit && (!empty(explicit)||explicit.error||explicit.formula))readings.push(money(explicit));
-  const negated=status && /\b(?:do[ \t]+not|don['’]?t|never|not[ \t]+to|no(?:[ \t]+need[ \t]+to)?|must[ \t]+not|should[ \t]+not|cannot|can['’]t)[ \t]+collect(?=\b|\d)/i.test(String(status.value));
-  if(status && (status.error || (status.formula&&status.value===null) || negated))readings.push({state:'invalid',amount:null,cents:null,cells:[status]});
-  else if(status && /\bcollect\b/i.test(text(status.value))) {
+const stopCollection=/\b(?:(?:do not|don['’]?t|never|not to|no(?: need to)?|must not|should not|cannot|can['’]t) (?:collect(?:ion)?|charge|take payment)(?=\b|\d)|no payment (?:due|required|to be collected)\b)/i;
+
+function readDeliveryStatus(status:ComparisonCell,readings:ComparisonMoney[]) {
+  if(status.error || (status.formula&&status.value===null) || stopCollection.test(text(status.value)))readings.push({state:'invalid',amount:null,cents:null,cells:[status]});
+  else if(/\bcollect\b/i.test(text(status.value))) {
     const source=String(status.value);
     const matches=[...source.matchAll(/\bcollect\b[ \t]*[:=]?[ \t]*((?:(?:₹|INR|Rs\.?)[ \t]*)?[+-]?\d[\d,]*(?:\.\d+)?)(?![A-Za-z\d.,])/gi)];
     const mentions=[...source.matchAll(/\bcollect\b/gi)].length;
@@ -102,10 +99,53 @@ function collectMoney(fields:Record<string,ComparisonCell>):ComparisonMoney {
       readings.push(continuesNumber?{state:'invalid',amount:null,cents:null,cells:[status]}:{...money({...status,value:match[1]}),cells:[status]});
     }
   }
-  if(!readings.length) return {state:'missing',amount:null,cents:null,cells:[explicit,status].filter((c):c is ComparisonCell=>!!c)};
+}
+
+function collectMoney(fields:Record<string,ComparisonCell>):ComparisonMoney {
+  const readings:ComparisonMoney[]=[], sources:ComparisonCell[]=[];
+  // The parser suffixes repeated headers with #2, #3, etc. No column wins by position.
+  for(const [column,cell] of Object.entries(fields)) {
+    const field=column.split('#')[0];
+    if(field==='finalnumberofdelivery') readDeliveryStatus(cell,readings);
+    else if(field==='collect'||field==='amounttocollect') {
+      if(!empty(cell)||cell.error||cell.formula)readings.push(money(cell));
+    } else continue;
+    sources.push(cell);
+  }
+  if(!readings.length) return {state:'missing',amount:null,cents:null,cells:sources};
   if(readings.some(r=>r.state!=='known'))return {state:'invalid',amount:null,cents:null,cells:readings.flatMap(r=>r.cells)};
   if(new Set(readings.map(r=>r.cents)).size!==1)return {state:'ambiguous',amount:null,cents:null,cells:readings.flatMap(r=>r.cells)};
   return {...readings[0],cells:readings.flatMap(r=>r.cells)};
+}
+
+type CollectionFlag='conflict'|'invalid'|'negative'|'gift'|'no-collection'|'payment-note'|'different-payer';
+const instructionField=/^(?:type|ordertype|remarks?|notes?|(?:extra|delivery|driver)?instructions?|paymentstatus|finalnumberofdelivery)$/;
+
+/** Both sheets can copy the same mistake. Flag the instruction for a human,
+ * without treating a remark as a receipt or altering either stated amount. */
+export function collectionReview(...rows:ComparisonRow[]):CollectionFlag[] {
+  const flags=new Set<CollectionFlag>();
+  if(rows.every(row=>row.money.statedCollect.cents===0))return [];
+  for(const {fields,money} of rows) {
+    if(money.statedCollect.state==='ambiguous')flags.add('conflict');
+    if(money.statedCollect.state==='invalid')flags.add('invalid');
+    if((money.statedCollect.cents??0)<0)flags.add('negative');
+    const payers=new Set<string>(),recipients=new Set<string>();
+    for(const [column,cell] of Object.entries(fields)) {
+      const field=column.split('#')[0];
+      const note=text(cell.value);
+      if(note && /^(?:payer|buyer)(?:name)?$/.test(field))payers.add(note.toLowerCase());
+      if(note && /^recipient(?:name)?$/.test(field))recipients.add(note.toLowerCase());
+      if((field==='gift'||field==='isgift') && /^(?:true|yes|y|1|gift)$/i.test(note))flags.add('gift');
+      if(!note||!instructionField.test(field))continue;
+      if(/\bgift(?:ed|ing)?\b/i.test(note))flags.add('gift');
+      if(stopCollection.test(note))flags.add('no-collection');
+      if(/\b(?:pre[ -]?paid|already paid|paid (?:in full|by|via|through|online)|fully paid|(?:upi|gpay) (?:confirmed|received))\b/i.test(note)
+          || /^paid$/i.test(note))flags.add('payment-note');
+    }
+    if(payers.size&&recipients.size&&new Set([...payers,...recipients]).size>1)flags.add('different-payer');
+  }
+  return [...flags];
 }
 
 export function parseDeliveryBytes(bytes:Uint8Array, source:DeliveryWorkbook['source'],options:{date?:string;sheetName?:string}={}):DeliveryWorkbook {
@@ -181,7 +221,7 @@ export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkboo
   const bg=groups(bot.rows),sg=groups(staff.rows),allIds=new Set([...bg.keys(),...sg.keys()]);
   const duplicateIdGroups:Array<{id:string;botRows:ComparisonRow[];staffRows:ComparisonRow[]}> = [];
   const uniqueIdPairs:Array<{id:string;botRow:ComparisonRow;staffRow:ComparisonRow;differences:Array<{field:string;bot:ComparisonCell|null;staff:ComparisonCell|null}>;
-    money:Record<string,ReturnType<typeof moneyDifference>>}> = [];
+    collectionReview:CollectionFlag[];money:Record<string,ReturnType<typeof moneyDifference>>}> = [];
   const ambiguousIds=new Set<string>(),pairedBot=new Set<ComparisonRow>(),pairedStaff=new Set<ComparisonRow>();
   let sharedIdRows=0;
   for(const id of allIds) {
@@ -195,7 +235,7 @@ export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkboo
       const bc=b[0].fields[field],sc=s[0].fields[field];
       if(text(bc?.value).toLowerCase()!==text(sc?.value).toLowerCase()||bc?.error!==sc?.error)differences.push({field,bot:bc??null,staff:sc??null});
     }
-    uniqueIdPairs.push({id,botRow:b[0],staffRow:s[0],differences,money:{
+    uniqueIdPairs.push({id,botRow:b[0],staffRow:s[0],differences,collectionReview:collectionReview(b[0],s[0]),money:{
       pack:moneyDifference(b[0].money.pack,s[0].money.pack),revenue:moneyDifference(b[0].money.revenue,s[0].money.revenue),
       statedCollect:moneyDifference(b[0].money.statedCollect,s[0].money.statedCollect),
       paymentColumn:moneyDifference(b[0].money.paymentColumn,s[0].money.paymentColumn,false)}});
@@ -228,8 +268,9 @@ export function compareDeliverySheets(bot:DeliveryWorkbook,staff:DeliveryWorkboo
       crossIdCandidatePairs:crossIdCandidates.length,crossIdCandidateBotRows:candidateBot.size,crossIdCandidateStaffRows:candidateStaff.size,
       remainingBotOnlyIdRows:availableBot.filter(r=>!candidateBot.has(r)).length,remainingStaffOnlyIdRows:availableStaff.filter(r=>!candidateStaff.has(r)).length},
     collectionSummary:{comparableRows:collectionPairs.length,differingRows:collectionPairs.filter(m=>m.comparison==='different').length,
+      flaggedPairs:uniqueIdPairs.filter(p=>p.collectionReview.length>0).length,
       unknownRows:uniqueIdPairs.length-collectionPairs.length,botTotal:sum('bot'),staffTotal:sum('staff'),
-      meaning:'Explicit Collect amounts on unique-ID paired plan rows only, rounded to paise. Missing is unknown; these are not verified receipts, debt or revenue. Payment column is not compared as money received.'},
+      meaning:'Totals include explicit amounts on paired rows even when flagged for review. Missing is unknown. Neither plan totals nor the Payment column verify receipts or authorize collection.'},
     uniqueIdPairs,duplicateIdGroups,crossIdCandidates,
     missingIdentity:{botRows:unknownBot,staffRows:unknownStaff},
     remainingIdOnly:{botRows:availableBot.filter(r=>!candidateBot.has(r)),staffRows:availableStaff.filter(r=>!candidateStaff.has(r))},

@@ -19,6 +19,9 @@ button:hover{box-shadow:0 0 0 2px #9dbfb2}button:disabled{opacity:.45;cursor:def
 .stat{padding:14px 16px;background:#e7f0e9;border-radius:6px;font-size:14px}.stat b{display:block;font:30px Georgia;margin-bottom:6px}
 .stat.warn{background:#f9e9da;color:#7e3918}table{border-collapse:collapse;width:100%;font-size:15px}td,th{vertical-align:top;border-bottom:1px solid #d0dbd4;padding:11px 9px;overflow-wrap:anywhere;text-align:left}th{font-size:13px;color:#466259}tbody td:first-child{min-width:112px;font-weight:600}
 .small,footer{font-size:14px;color:#48635a}footer{border-top:1px solid #cddad1;margin-top:38px;padding-top:18px;padding-bottom:38px}summary{cursor:pointer;color:#164634;font-weight:600}details{margin-top:24px}select{max-width:100%}
+.amount{display:block;font-size:14px;font-variant-numeric:tabular-nums;color:#75431d}
+#scenario{border-left:4px solid #277860;background:#e7f0e9;margin-top:24px;padding:16px 18px}
+#scenario p{margin:4px 0 10px;max-width:80ch}
 @media(max-width:680px){main,header,footer{padding-left:16px;padding-right:16px}.files{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}td,th{padding:9px 4px;font-size:13px}tbody td:first-child{min-width:70px}}
 </style></head>
 <body>
@@ -30,18 +33,23 @@ button:hover{box-shadow:0 0 0 2px #9dbfb2}button:disabled{opacity:.45;cursor:def
 <label>1 &nbsp; Shop’s reference sheet<input type="file" id="staff" accept=".xlsx"></label>
 <label>2 &nbsp; Software draft<input type="file" id="bot" accept=".xlsx"></label>
 </section>
-<div class="row"><label>Delivery date <input type="date" id="date" required></label><div class="row"><button id="reset" class="plain">Clear</button><button id="example">Try an example</button><button id="check" class="primary">Compare lists</button></div></div>
+<div class="row"><label>Delivery date <input type="date" id="date" required></label><div class="row"><button id="reset" class="plain">Clear</button><button id="example">Try an example</button><button id="gift">Try a gift order</button><button id="check" class="primary">Compare lists</button></div></div>
+<aside id="scenario" hidden>
+<strong>Fictional order G17 · A gift for someone else</strong>
+<p id="scenarioText"></p>
+<button id="recheck">Compare corrected example</button>
+</aside>
 <p id="message" role="status" hidden></p>
 <section id="results" hidden aria-live="polite">
 <div id="stats" class="stats"></div>
-<div class="row"><h2 id="heading">Items for review</h2><select aria-label="Filter results" id="filter"><option value="all">All differences</option><option value="identity">Missing or repeated IDs</option><option value="detail">Delivery details</option><option value="money">Collection checks</option></select></div>
+<div class="row"><h2 id="heading">Items for review</h2><select aria-label="Filter results" id="filter"><option value="all">All checks</option><option value="identity">Missing or repeated IDs</option><option value="detail">Delivery details</option><option value="money">Collection checks</option></select></div>
 <p class="small" id="explain"></p>
-<table><thead><tr><th>Order ID</th><th>Shop row</th><th>Draft row</th><th>Check in the workbooks</th></tr></thead><tbody id="issues"></tbody></table>
+<table><thead><tr><th scope="col">Order ID</th><th scope="col">Shop row<br>To collect</th><th scope="col">Draft row<br>To collect</th><th scope="col">Check in the workbooks</th></tr></thead><tbody id="issues"></tbody></table>
 <button id="more" hidden>Show more rows</button>
 </section>
 <details><summary>Which spreadsheets work here?</summary>
 <p>Use two trusted Excel .xlsx files up to 12 MB each. Each should have one delivery table with ID, Name, and a Collect, Amount to Collect, Flower 1 or Final Number of Delivery column. Save formulas after recalculating in Excel first. Use YYYY-MM-DD in both filenames so the checker can verify the day. Check dates manually for unrecognized filenames.</p>
-<p>Only IDs present once in each list are paired. A matching ID does not confirm a correct delivery. Check restrictions, dates, contacts, instructions and payments in the originals. This tool ignores the separate Payment column as proof of collection.</p></details>
+<p>Only IDs present once in each list are paired. If two collection amounts in one row disagree, check the listed cells. The checker also flags some English gift, prepaid and no-collection instructions when the amount is nonzero or unknown. It can miss unfamiliar wording. Verify the payer and the actual receipt with the shop. The separate Payment column cannot establish who paid.</p></details>
 </main>
 <footer>Files are read in this tab. This page has no network access or saved workspace. Clear the results before sharing your screen.</footer>
 <script>/* REVIEW_JS */</script>

@@ -163,6 +163,7 @@ export function auditPlans(o:AuditOptions) {
         if (normalized(pair.botRow.fields.flowerrestriction?.value)!==normalized(pair.staffRow.fields.flowerrestriction?.value))
           flag('restriction',row);
         if (pair.money.statedCollect.comparison==='different') flag('collection',row);
+        if (pair.collectionReview.length || pair.money.statedCollect.comparison==='unknown') flag('collectionReview',row);
         if (pair.money.pack.comparison==='different') flag('pack',row);
         if (String(pair.botRow.fields.finalnumberofdelivery?.value).startsWith('Renewal estimate'))
           flag('renewal',row);

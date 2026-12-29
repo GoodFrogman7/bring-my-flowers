@@ -44,6 +44,16 @@ for (const name of ['Daylist.html','Compare-deliveries.html','NOTICE.txt']) {
   reviewKit[name]=await readFile('release/Daylist/'+name);
 }
 await writeFile('release/Offline-pilot.zip',zipSync(reviewKit));
+// Build the public example only on request. Never package an entire work directory.
+if (process.argv.includes('--review-example')) {
+  const example = {
+    'Compare-deliveries.html':reviewKit['Compare-deliveries.html'],
+    'NOTICE.txt':reviewKit['NOTICE.txt'],
+    'LICENSE.txt':await readFile('LICENSE')
+  };
+  await mkdir('examples',{recursive:true});
+  await writeFile('examples/LocalDaybook-review.zip',zipSync(example,{level:9,mtime:new Date(2020,0,1)}));
+}
 const savedKit={};
 for(const name of ['Daylist.html','Compare-deliveries.html','daylist.cjs','Open Daylist.cmd','Open private workspace.cmd','Start here.txt','NOTICE.txt']){
   savedKit[name]=await readFile('release/Daylist/'+name);

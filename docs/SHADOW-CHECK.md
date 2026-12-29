@@ -7,10 +7,19 @@ Use this procedure while the shop still prepares its own approved list. Only tha
 With dependencies installed, run `npm run check:pilot`. For an additional synthetic trial run `npm run sandbox:pilot -- --calendars=3`. The build creates two browser tools and a small package.
 
 - Open `release/Daylist/Compare-deliveries.html` and choose **Try an example**. Expect two paired IDs, four unpaired rows and one pair with a changed time and charge.
+- Choose **Try a gift order**. Both lists show ₹1,200 on G17, yet the instructions say to skip collection. **Compare corrected example** rereads a second pair of fictional files after the owner checked the payment. Neither action changes any file.
 - Open `release/Daylist/Daylist.html` for structured spreadsheet discovery, recurring services and a daily desk. Test each business's column mapping and rules before using its records.
 - `release/Offline-pilot.zip` contains both pages, owner instructions and license notices. It contains no draft generator, database, customer file, sample from a real shop, model, session or private report. Extract the files before use.
 
 The pages work in memory without a server. Open trusted spreadsheets in a recent desktop browser. Restrict access to the computer, avoid synced locations and protect exports. The separate [saved workspace package](PRIVATE-WORKSPACES.md) uses encrypted vaults. Use a different vault for each owner. Original files and exports still require protection. Leave messaging, payment and cloud integrations off for this trial.
+
+## Check who should pay
+
+Compare every populated `Collect` and `Amount to Collect` cell, including repeated headers, with any explicit collection in `Final Number of Delivery`. If amounts conflict, use the cell references on screen to find both entries. A blank alone leaves the amount unknown. A zero explicitly says to collect nothing at the door.
+
+The checker can flag a negative amount, a different named payer and recipient, or common English gift and payment instructions even when the two lists agree. It cannot see a bank transfer, a message or a receipt. Check these with the owner before correcting either list. Unrecognized wording and missing instructions still need human review.
+
+In an archive audit, `reviewRows.collection` lists pairs with different known amounts. `reviewRows.collectionReview` lists pairs with an unknown amount or a reason to check the instructions. A pair can appear in both. The totals can include flagged amounts and should never be used as proof of payment.
 
 ## Prepare a single day
 

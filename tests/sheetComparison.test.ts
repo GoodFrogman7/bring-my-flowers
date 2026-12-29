@@ -82,6 +82,75 @@ describe('physical rows and identity comparison',()=>{
 });
 
 describe('amount semantics',()=>{
+  function deliveryList(file:string,columns:string[],orders:unknown[][]) {
+    const book=XLSX.utils.book_new();
+    const rows=orders.map((values,i)=>['S'+i,'Sample recipient',...values]);
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['ID','Name',...columns],...rows]),'Orders');
+    const full=path.join(dir,file);
+    XLSX.writeFile(book,full);
+    return full;
+  }
+
+  it('uses every explicit collection column and preserves conflicts, blanks and repeated statuses',()=>{
+    const rows=[
+      [1200,0,'','',''],
+      ['',500,'','', ''],
+      ['₹ 1,200.00',1200,1200,'Collect 1200','Collect 1200'],
+      [1200,1200,'pending','',''],
+      [1200,1200,'','Collect 1200','Collect 0'],
+      ['','','','','']
+    ];
+    const cols=['Collect','Amount to Collect','Collect','Final Number of Delivery','Final Number of Delivery'];
+    const result=compare(deliveryList('a.xlsx',cols,rows),deliveryList('b.xlsx',cols,rows));
+    const amounts=result.bot.rows.map(r=>r.money.statedCollect);
+    expect(amounts.map(m=>m.state)).toEqual(['ambiguous','known','known','invalid','ambiguous','missing']);
+    expect(amounts[0].cells.map(c=>c.ref)).toEqual(['Orders!C2','Orders!D2']);
+    expect(amounts[2].cells).toHaveLength(5);
+    expect(result.collectionSummary).toMatchObject({comparableRows:2,botTotal:1700,staffTotal:1700,unknownRows:4});
+    expect(result.uniqueIdPairs[0].collectionReview).toEqual(['conflict']);
+  });
+
+  it('catches unsafe instructions even if both sheets show the same amount',()=>{
+    const cols=['Collect','Type','Extra Instruction','Remarks','Payment','Gift','Payment Status'];
+    const rows=[
+      [1200,'Gift','Do not collect from the recipient','Buyer paid in full'],
+      [1200,'Delivery','','Paid via UPI'],
+      [0,'Gift','No collection','Prepaid'],
+      [25,'Regular','Call at gate','Unpaid',25],
+      ['','Delivery','','','','Yes'],
+      [1200,'','','','','','Paid'],
+      [500,'Regular','No charge at the door'],
+      [400,'Regular','Call on arrival','Not paid yet']
+    ];
+    const result=compare(deliveryList('a.xlsx',cols,rows),deliveryList('b.xlsx',cols,rows));
+    expect(result.uniqueIdPairs.map(p=>p.collectionReview)).toEqual([
+      ['gift','no-collection','payment-note'],['payment-note'],[],[],['gift'],['payment-note'],['no-collection'],[]
+    ]);
+    expect(result.uniqueIdPairs[0].money.statedCollect.comparison).toBe('equal');
+    expect(result.uniqueIdPairs[2].money.statedCollect.staff.amount).toBe(0);
+    expect(result.uniqueIdPairs[4].money.statedCollect.staff.amount).toBeNull();
+    expect(result.collectionSummary).toMatchObject({differingRows:0,flaggedPairs:5});
+  });
+
+  it('keeps a shop gift warning when the draft drops it, and never infers payment from a name or the Payment column',()=>{
+    const cols=['Collect','Order Type','Remarks','Payment','Buyer','Recipient'];
+    const shop=deliveryList('shop.xlsx',cols,[[0,'Gift','Do not charge'],[300,'','','Paid'],[300,'','','','A','B']]);
+    const draft=deliveryList('draft.xlsx',cols,[[1000],[300,'','','Paid'],[300,'','','','A','B']]);
+    const result=compare(draft,shop);
+    expect(result.uniqueIdPairs.map(p=>p.collectionReview)).toEqual([['gift','no-collection'],[],['different-payer']]);
+    expect(result.uniqueIdPairs[1].money.paymentColumn.comparison).toBe('meaning_unverified');
+    expect(result.collectionSummary.differingRows).toBe(1);
+  });
+
+  it('treats credits and repeated instruction fields as reasons to stop and check',()=>{
+    const cols=['Collect','Remarks','Remarks','Payer Name','Recipient Name'];
+    const rows=[[-50],[500,'','No payment required'],[300,'','UPI received'],[30,'','','A','B'],[30,'','',' A ','a']];
+    const result=compare(deliveryList('shop.xlsx',cols,rows),deliveryList('draft.xlsx',cols,rows));
+    expect(result.uniqueIdPairs.map(p=>p.collectionReview)).toEqual([
+      ['negative'],['no-collection'],['payment-note'],['different-payer'],[]
+    ]);
+  });
+
   it('uses explicit Collect text, retaining blank Payment as unknown instead of zero',()=>{
     const result=compare(fixture('bot.xlsx',[row('1','Sample','Pending - Collect 100',100)]),
       fixture('staff.xlsx',[row('1','Sample','Pending - Collect 100','')]));

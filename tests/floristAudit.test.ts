@@ -125,6 +125,16 @@ describe('isolated replay',()=>{
     write(date+'.xlsx','Sheet1',[['ID','Name','Collect'],['B2','Test',0]]);
     expect(()=>selectPlans(dir,date,date)).toThrow('Conflicting');
   });
+  it('keeps the owner review separate from numerical differences and omits gift notes from the audit',()=>{
+    const file=master(order('B123'));
+    write(date+'.xlsx','Orders',[
+      ['ID','Name','Collect','Remarks'],
+      ['B123','Fictional recipient',1000,'Gift. Buyer paid in full. No collection.']
+    ]);
+    const report=auditPlans({master:file,staff:dir,firstPlan:date,from:date,through:date});
+    expect(report.days[0]).toMatchObject({paired:1,collectionChecks:1,collectionDifferences:0,reviewRows:{collectionReview:[2]}});
+    expect(JSON.stringify(report)).not.toMatch(/Fictional recipient|B123|Buyer paid in full/);
+  });
   it('counts every physical row, rejects time leakage and returns no customer details',()=>{
     const file=master(order('B123'));
     const options={master:file,staff:dir,firstPlan:date,from:date,through:'2026-07-11'};

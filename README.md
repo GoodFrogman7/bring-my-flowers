@@ -2,6 +2,20 @@
 
 LocalDaybook turns a small business’s spreadsheets into a daily list of work that the owner controls. Start with the files already on the shop computer. Check which columns represent jobs, dates, stages or quantities. Approve the rule before it creates a task.
 
+## Try a gift order in one minute
+
+A customer buys a gift. The shop's list and the driver's draft both say to collect ₹1,200 at the door. The delivery note says the buyer already paid. Would you ask the recipient for money?
+
+1. [Download the offline example](https://raw.githubusercontent.com/GoodFrogman7/localdaybook/main/examples/LocalDaybook-review.zip), extract it and open `Compare-deliveries.html` in Chrome or Edge. No installation, account or shop files required.
+2. Choose **Try a gift order**. Look for order **G17**. The checker flags the instructions even though both amounts match.
+3. Choose **Compare corrected example**. In this fictional case the owner verified the receipt and corrected both lists to ₹0. The checker reads both revised spreadsheets and the warning clears.
+
+The example builds two fictional Excel files in your browser and uses the [same checks](src/business/sheetTables.ts) as the file picker. The rules recognize some common English instructions. They can miss unfamiliar wording. Only the shop can confirm a payment or authorize delivery.
+
+To rebuild the download from source, use Node 24, run `npm ci`, then `npm run demo:dispatch -- --review-example`. See the [comparison tests](tests/sheetComparison.test.ts) and [supervised trial guide](docs/SHADOW-CHECK.md).
+
+## Other tasks a shop can review
+
 | Business | A question the owner can answer | What needs a decision |
 | --- | --- | --- |
 | Repair workshop | Which open tickets are due today? | Missing dates and ambiguous ticket IDs |
