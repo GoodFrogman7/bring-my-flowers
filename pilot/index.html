@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_HASH'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LocalDaybook · Business Studio</title>
+<title>LocalDaybook · Work planner</title>
 <style>
 :root{--ink:#162f2b;--dim:#50645e;--line:#dce2da;--paper:#f6f6ee;--jade:#005946;--tea:#e2f1e6;--rust:#893916;--sun:#f9df98}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Segoe UI",Arial,sans-serif}
@@ -127,9 +127,11 @@ input[type=checkbox]{width:18px;height:18px;margin:0 7px 0 0;vertical-align:midd
 body[data-studio="on"] #deskTools,body[data-studio="on"] #deskView{display:none}
 @media(max-width:820px){.studioLead,.sfPane,.sfCards{grid-template-columns:1fr}.studioLead{padding:26px 0;gap:20px}.sfIllustration,.sfDom{padding:16px}.brandSwitch{width:100%;justify-content:space-between}}
 @media(max-width:480px){.switch button{padding:7px 9px;font-size:13px}.sfTrack strong{font-size:16px}.brandSwitch{gap:7px}.sfStep{gap:3px}.sfStep button{padding:7px}.sfProof{flex-wrap:wrap}}
+/* PLANNER_STYLE */
 </style>
 </head>
-<body>
+<body data-planner="on" spellcheck="false">
+<!-- PLANNER_ICONS -->
 <nav><div class="wrap row spread"><div class="brandSwitch"><div class="brand row"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><rect x="4" y="5" width="24" height="23" rx="4"/><path d="M10 2v7M22 2v7M5 12h22M10 19l4 4 8-8" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>LocalDaybook</div>
 <div class="switch"><button id="studioTab" aria-pressed="true">Business Studio</button><button id="deskTab" aria-pressed="false">Daily Desk</button></div></div>
 <div class="row tools"><div class="local"><span class="dot"></span>This device only</div><div class="row" id="deskTools">
@@ -137,6 +139,7 @@ body[data-studio="on"] #deskTools,body[data-studio="on"] #deskView{display:none}
 <button class="bar" id="rules" hidden>Owner rules</button>
 <button class="bar" id="restore">Open file</button><input type="file" accept=".json" id="file" hidden>
 <button class="bar" id="saveDay">Export day</button></div></div></div></nav>
+<main id="planner" class="pl" hidden></main>
 <main class="wrap" id="studioView" hidden></main>
 <main class="wrap" id="deskView">
 <header class="row spread">

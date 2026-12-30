@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {Vault} from '../src/local/vault';
+import {Plan,validatePlan} from '../src/business/planner';
+import {updateWorkList} from '../src/business/planUpdate';
 import {readSnapshot, Snapshot, validDate,reviewSignals} from '../src/business/daySnapshot';
 import {fit,Example} from '../src/business/fitLocal';
 import {checkLayout,Layout} from '../src/business/dayImport';
@@ -27,7 +29,7 @@ interface Store {
 const sqlite=process.getBuiltinModule?.('node:sqlite') as {DatabaseSync:new(path:string,options?:{readOnly:boolean})=>Store}|undefined;
 export const supportsWorkspaces=!!sqlite?.DatabaseSync;
 type Request = {action:'list'|'open'|'save'|'rules'|'approve'|'operations'|'attach'|'studio'|'connect'|'teach'|'lab'|'reviewModel'; id:string|null; date:string; version:number;
-  op:'read'|'create'|'train'|'correct'|'reset'|'append'|'watch'|'operate'|'refresh'|'undoRefresh'|'answer';answer:Answer;key:number;removedCount:number;actionData:Action;tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
+  op:'plan'|'updatePlan'|'read'|'create'|'train'|'correct'|'reset'|'append'|'watch'|'operate'|'refresh'|'undoRefresh'|'answer';plan?:Plan;answer:Answer;key:number;removedCount:number;actionData:Action;tables:Grid[];task:Task;lesson:Lesson;index:number;watch:Watch;
   data:Dataset; review:Review;
   operations:Operations;
   name:string; confirmed:boolean; notes:unknown;
@@ -100,7 +102,18 @@ export function workspaceStore(folder:string) {
             let archive:Archive|null=record?JSON.parse(String(record.body)):null;
             if(write){
               try {
-                if(req.op==='create'&&!archive)archive=newArchive(req.tables);
+                if(req.op==='create'&&!archive){
+                  archive=newArchive(req.tables);
+                  if(req.plan)archive.plan=validatePlan(archive.tables,req.plan);
+                }
+                else if(req.op==='plan'&&archive&&req.plan){
+                  archive.plan=validatePlan(archive.tables,req.plan);
+                }
+                else if(req.op==='updatePlan'&&archive&&req.tables.length===1){
+                  const update=updateWorkList(archive,req.index,req.tables[0]);
+                  if(update.diff.removed.length!==req.removedCount)return bad;
+                  archive=update.next;
+                }
                 else if(req.op==='train'&&archive)archive=startTraining(archive,req.task);
                 else if(req.op==='correct'&&archive)archive=correct(archive,req.lesson);
                 else if(req.op==='watch'&&archive)archive=toggleWatch(archive,req.watch);
@@ -111,6 +124,8 @@ export function workspaceStore(folder:string) {
                 else if(req.op==='operate'&&archive)archive=operate(archive,req.actionData);
                 else if(req.op==='reset'&&archive?.task)archive=resetModel(archive);
                 else return bad;
+                // Owner decisions are pinned to one import. Never reuse them after a data change.
+                if(archive.plan&&['append','refresh','undoRefresh','answer'].includes(req.op))delete archive.plan;
               }catch(e){return {status:400,data:{error:e instanceof TypeError?bad.data.error:(e as Error).message}};}
               db.prepare('INSERT INTO discovery VALUES(?,?) ON CONFLICT(business_id) DO UPDATE SET body=excluded.body')
                 .run(id,JSON.stringify(archive));

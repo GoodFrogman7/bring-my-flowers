@@ -9,9 +9,21 @@ import {resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 
 const path=resolve('release/Daylist');
+const portable=process.argv.indexOf('--portable');
+const app=portable>0?resolve(process.argv[portable+1],'app'):path;
+const runtime=portable>0?resolve(app,'node.exe'):process.execPath;
+if(portable>0){
+  for(const name of ['Daylist.html','daylist.cjs','Compare-deliveries.html','NOTICE.txt'])
+    assert.ok((await readFile(resolve(app,name))).equals(await readFile(resolve(path,name))));
+  assert.ok((await readFile(runtime)).equals(await readFile(process.execPath)));
+  assert.match(await readFile(resolve(app,'..','Open LocalDaybook.cmd'),'utf8'),/daylist\.cjs" --tools-only --open/);
+}
 const html=await readFile(resolve(path,'Daylist.html'),'utf8');
 const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
 assert.equal(scripts.length,1);
+for(const icon of ['clipboard-list','file-up','flower-2','printer','pencil','arrow-up','shield-check','chevron-right','x']){
+  assert.ok(html.includes('<template id="i-'+icon+'">'), 'Missing planner icon '+icon);
+}
 const hash=createHash('sha256').update(scripts[0][1]).digest('base64');
 assert.ok(html.includes("script-src 'sha256-"+hash+"'"));
 assert.ok(html.includes("connect-src 'none'"));
@@ -35,7 +47,7 @@ assert.match(Buffer.from(vaultKit['Open private workspace.cmd']).toString(),/day
 for (const name of Object.keys(vaultKit)) assert.ok(Buffer.from(vaultKit[name]).equals(await readFile(resolve(path,name))));
 const storage=await mkdtemp(resolve(tmpdir(),'daylist-check-'));
 async function launch(test) {
-const child=spawn(process.execPath,[resolve(path,'daylist.cjs'),'--tools-only'],{
+const child=spawn(runtime,[resolve(app,'daylist.cjs'),'--tools-only'],{
   cwd:tmpdir(),stdio:['ignore','pipe','inherit'],windowsHide:true,env:{...process.env,DAYLIST_TEST_DIR:storage}
 });
 const timeout=setTimeout(()=>child.kill(),12000);
@@ -79,6 +91,9 @@ try{
     return reply.json();
   };
   await post({action:'list'},401);
+  const interpret=(origin)=>fetch(url+'/interpret',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'});
+  assert.equal((await interpret(url)).status,401);
+  assert.equal((await interpret('https://unrelated.invalid')).status,403);
   token=(await unlock(state.exists?'open':'create')).token;
   assert.equal(token.length,64);
   await post({action:'list'},403,'https://unrelated.invalid');
@@ -100,7 +115,7 @@ const layout={signature:'b'.repeat(64),columns:[1,0,-1,-1,-1]};
 const create={action:'save',id:null,version:0,update:false};
 const list={action:'list'};
 let a,b,studioId,studioVersion;
-let trained,baseModel,stock,printRun,hand;
+let trained,baseModel,stock,printRun,hand,planner;
 const stockGrid=(ids)=>({title:'Parts',headers:['SKU','On hand','Threshold'],rows:ids.map((id,i)=>({row:2+i,cells:[id,'1','2']}))});
 const labRef=r=>({action:'lab',id:r.id,name:r.name,version:r.version,confirmed:true});
 const source=(shop)=>({
@@ -137,6 +152,14 @@ try {
     await post({...create,...a,update:true,day:makeDay('Kitchen','Other')},409);
     const index=await post(list);
     assert.equal(index.shops.length,2);
+    const fields={id:0,date:1,collect:2,note:3};
+    const plan={table:0,fields,zone:'Asia/Kolkata',stages:[],links:[],context:'PRIVATE_PLANNER_NOTE',reviews:[]};
+    const createdPlan=await post({action:'lab',op:'create',name:'Planner Test',id:null,version:0,confirmed:true,
+      tables:[{title:'Gift',headers:['ID','Due','Collect','Note'],rows:[{row:2,cells:['G17','2027-01-01','1200','gift paid']}]}],plan});
+    const updatePlan={...labRef(createdPlan),op:'plan',plan:{...plan,reviews:[{row:2,noCollection:true,noteChecked:true}]}};
+    planner=await post(updatePlan);
+    await post(updatePlan,409);
+    await post({...labRef(planner),op:'plan',plan:{...plan,fields:{id:0,date:0}}},400);
     assert.doesNotMatch(JSON.stringify(index),/Bee|Oak|#007|confirmed|skip|bank reference/);
     const connect={action:'connect',name:'Laundry',id:null,version:0,data:{tables:[
       {title:'People',role:'register',facts:[{id:'007',name:'Dot',status:'Active',row:2,ignored:'do not keep'}]},
@@ -205,6 +228,17 @@ try {
   });
   await launch(async post=>{
     const read=(shop,when=date)=>post({action:'open',id:shop.id,date:when});
+    const reopened=await post({...labRef(planner),op:'read'});
+    assert.deepEqual(reopened.archive.plan.reviews,[{row:2,noCollection:true,noteChecked:true}]);
+    assert.equal(reopened.archive.tables[0].rows[0].cells[2],'1200');
+    const revised={...reopened.archive.tables[0],rows:[{row:2,cells:['G17','2027-01-01','1500','gift paid']}]};
+    const update={...labRef(planner),op:'updatePlan',tables:[revised],index:0,removedCount:0};
+    await post({...update,removedCount:1},400);
+    const updatedBook=await post(update);
+    assert.equal(updatedBook.archive.tables[0].rows[0].cells[2],'1500');
+    assert.deepEqual(updatedBook.archive.plan.reviews,[]);
+    await post(update,409);
+    console.log('Planner: verified receipt check and original after restart, stale writes, invalid mappings and protected interpretation.');
     const parts=await post({...labRef(stock),op:'append',index:0,tables:[stockGrid(['STORE-SKU-0005'])]});
     assert.deepEqual(parts.archive.journal.map(e=>e.event),['enable','done']);
     assert.equal(parts.archive.routines[0].team,'Back office');
@@ -275,6 +309,7 @@ try {
     console.log('Workspaces: verified two shops with ID 007, restart, decisions, dates, column preferences, rule approval, corrections, removal, stale writes and cross-origin rejection.');
   });
   const file=await readFile(resolve(storage,'daylist-main.vault'));
+  assert.ok(!file.includes('PRIVATE_PLANNER_NOTE'));
   for (const text of ['SQLite format 3','synthetic secret phrase','Back office','STORE-SKU-0004','Dairy','Bike workshop'])assert.ok(!file.includes(text));
   console.log('Encrypted workspace: verified access control, queue persistence, append, stale saves and ciphertext on disk.');
   console.log('Daylist: verified offline script hash, no external assets and loopback-only tools without a model.');

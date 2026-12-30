@@ -1,30 +1,30 @@
-LOCALDAYBOOK   /   A working day in your business
+LOCALDAYBOOK    /    Tomorrow’s plan
 
-Extract the folder. Open Daylist.html in a current desktop Chrome or Edge.
-No installation, internet connection, account or customer files are needed.
-This is an in-memory preview. Closing or reloading the tab loses your edits.
-The vault version is separate. Use fictional records while experimenting.
+Extract the ZIP. Open Daylist.html in a current desktop Chrome or Edge.
+No account, installation or internet connection is required. Your changes
+stay in the open tab. Closing or reloading it clears the preview.
 
-A short tour
-1. Pick Print shop. Both the production sheet and proof register matter.
-   Inspect the preview. R14 needs work. R16 has no proof. R18 has no count.
-2. Select Approve local routine, then Mark done for R14.
-3. Select Try the next list, then Preview changes. Proof P3 is now present.
-   Confirm the full list and apply it. R16 opens and R14 stays completed.
-4. Open Questions for the owner. If the count is unknown leave it blank.
-   Try a fictional value of 20 and inspect the impact before confirming.
-   The local copy labels your answer. The original file stays unchanged.
+A gift order
+1. Choose Flower shop. The owner sees four jobs, with one on hold.
+2. Review G17. Compare the delivery instructions with View Payment log.
+   The order says to collect ₹1,200. The gift buyer already paid.
+3. For this fictional example, check both boxes and choose Update plan.
+   Reopen the bouquet and expand View source to see the original amount.
+   With real orders, always verify the receipt in your own payment app.
 
-Your own process
-Choose Discover my data. Try Start without a spreadsheet, Paste a table,
-or a small CSV, TSV or XLSX. Review the header and field selection. Never
-share sensitive records in a demo. Use the same ID for each job over time.
+A print run
+1. Choose Businesses, then Print shop. R16 lacks proof P3. R18 has no count.
+2. Choose Update records, Try the new proof list, Preview changes, then
+   Update records. Check that R16 opens while R18 stays on hold.
+3. Review R18. Enter 20 completed and update the plan. There are 30 left.
+   Ask “What’s left to make?” to see the outstanding work.
 
-In Work queue choose Build my own check. Describe one task. Use two examples
-to find differences, or add a check yourself. Confirm the time zone, preview
-the matching and held rows, then approve. The app can ask about missing
-dates or quantities. It cannot authenticate payments or authorize work.
+Your own plan
+Use Choose your files to bring in Excel, CSV or TSV lists together, or
+paste a table. A work list needs unique IDs and dates. Check the matches,
+date order, time zone and workflow. Select Open plan. Pick another date if
+your list has no jobs tomorrow. Update records expects a complete list.
 
-Use Add records only for new records. Refresh a list is a complete replacement
-by ID. Check removals before approving. One undo is available until the next
-import, confirmed owner entry or training on that table.
+More tools opens Business Studio and Daily Desk. For work you need to save,
+use the separate private workspace package. Keep source files and exports
+in a private folder. They are outside the encrypted vault.

@@ -1,4 +1,4 @@
-LOCALDAYBOOK  |  Discovery, local learning and Daily Desk
+LOCALDAYBOOK  |  Work planner
 
 1. Unzip to a folder on your computer, outside cloud sync.
 2. Open private workspace.cmd on Windows for encrypted storage without
@@ -6,6 +6,15 @@ LOCALDAYBOOK  |  Discovery, local learning and Daily Desk
    Keep the terminal open. Press Ctrl+C there to stop the service.
    Use Node 24 (or 22.13+) for saved workspaces. No AI model required.
    Daylist.html by itself has import and review tools, but no workspaces.
+
+Your first plan
+- Choose Flower shop and review G17. Compare the instructions with the
+  payment log before confirming anything. The sample uses fictional data.
+- Choose Businesses to return. Try Print shop, Update records, Try the new
+  proof list, Preview changes, then Update records. The hold on R16 clears.
+- Choose your own files together or paste a table. Check the ID, date, time
+  zone and stages. Ask what goes out tomorrow. Click any job for its source.
+- For the studio, work queue and Daily Desk instructions below, open More tools.
 
 Protect your records
 - Choose a short, non-identifying vault code. This code appears in the
@@ -151,4 +160,5 @@ Local tools need a modern browser only. For extra language help the Windows
 launcher uses Node 22/24 and Ollama with installed local weights, such as
 llama3.2:3b. No model is downloaded. Without these, use the browser tools.
 The model can misunderstand. Check the selected source every time.
-Current settings: India dates, rupee collection amounts, one workday per file.
+The legacy Daily Desk uses India dates and rupees for a single workday.
+The planner uses the confirmed business time zone and can span multiple dates.

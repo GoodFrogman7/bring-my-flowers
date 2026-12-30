@@ -228,7 +228,7 @@ export function inspectTables(tables:Grid[],today:string){
 export type Task={table:number;target:number;inputs:number[]};
 export type Change={row:number;label:string;at:string};
 export type Watch={signal:string;label:string};
-export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[];routines?:Routine[];journal?:Entry[];origins?:Origin[];previous?:RefreshState;highWater?:Record<number,number>};
+export type Archive={tables:Grid[];task:Task|null;changes:Change[];model:Predictor|null;watches?:Watch[];routines?:Routine[];journal?:Entry[];origins?:Origin[];previous?:RefreshState;highWater?:Record<number,number>;plan?:import('./planner').Plan};
 export type Lesson={row:number;label:string};
 export function candidate(p:Profile){
   return !privateName(p.name)&&p.shape==='category'&&p.unique>=2&&p.unique<=40;

@@ -8,6 +8,7 @@ import { asksForRules, describeRules } from '../src/business/dayRules';
 import { setupImport } from './import';
 import { operationsPanel } from './operations';
 import { startStudio } from './studio';
+import { startPlanner } from './planner';
 import {prepareTurn,rememberTurn} from '../src/business/dayConversation';
 import {say} from '../src/business/dayLanguage';
 
@@ -58,7 +59,7 @@ function learnedHint(){
 }
 const canPlan=document.documentElement.dataset.local==='on' && location.hostname==='127.0.0.1';
 const storage=canPlan && document.documentElement.dataset.storage==='on';
-const vault=storage ? window.openLocalVault('Daylist') : null;
+const vault=storage ? window.openLocalVault('LocalDaybook') : null;
 let active=null, draftShop=null, draftLayout=null, dirty=false;
 const stats = () => reviewCounts(result, decisions, sample);
 const tag = kind => 'badge ' + (kind === 'Hold / skip' || kind === 'Payment' ? 'flag' : 'neutral');
@@ -799,7 +800,11 @@ const operations=operationsPanel({
 begin({...example},true);
 const openStudio=()=>startStudio({workspace,storage,canPlan,desk:()=>active,canReplace:replaceDay,
   open:(data,fake,space,source)=>begin(data,fake,[],space,!fake,source)});
-if(vault) vault.unlock().then(openStudio); else openStudio();
+function boot(){
+  openStudio();
+  startPlanner({storage,workspace,canPlan,vault,model:()=>model});
+}
+if(vault) vault.unlock().then(boot); else boot();
 if(canPlan) {
   modelStatus();
   setTimeout(modelStatus,3000);

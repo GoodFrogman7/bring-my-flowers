@@ -1,6 +1,6 @@
 # LocalDaybook
 
-LocalDaybook turns a small business’s spreadsheets into a daily list of work that the owner controls. Start with the files already on the shop computer. Check which columns represent jobs, dates, stages or quantities. Approve the rule before it creates a task.
+LocalDaybook turns a small business’s spreadsheets into tomorrow’s plan. An owner can see what goes out, where it goes and what needs a decision first. The planner reads files locally. It leaves the originals untouched.
 
 ## Run a workday without installing anything
 
@@ -8,9 +8,13 @@ LocalDaybook turns a small business’s spreadsheets into a daily list of work t
 
 [Read the simulation results and pilot limits](docs/BUSINESS-READINESS.md). Check one workflow against an independent list with the owner. Keep the existing system in charge of orders, receipts and dispatch.
 
-**Try the print shop.** The job sheet says which runs are short. A second list says whether a customer approved the proof. Pick **Print shop**, inspect the rule and approve it. R14 needs attention. R16 has no matching proof. R18 has no count. Mark R14 done, then choose **Try the next list** and preview the update. Adding proof P3 makes R16 eligible without reopening R14.
+**Try the flower shop.** Open **Review G17**. The delivery sheet lists ₹1,200 to collect from a gift recipient. The payment log says the buyer has paid. Expand **View Payment log** and compare it with the instructions. In the fictional example, confirm the receipt and instructions, then **Update plan**. The original amount is still visible under **View source**.
 
-**Bring a different business.** Choose **Discover my data**. Type your own fields, paste a table or select a CSV, TSV or XLSX. Under **Work queue**, choose **Build my own check**. Show two examples, pick the differences that matter and check the results before approval. Questions about missing quantities and dates stay on the device.
+**Try the print shop.** Choose **Businesses** then **Print shop**. Choose **Update records → Try the new proof list → Preview changes → Update records**. A new approval clears R16. R18 still needs a count. Enter 20 completed and the plan shows 30 left to make.
+
+**Bring a different business.** Paste a table or choose XLSX, CSV or TSV files together. Confirm the job IDs, dates, time zone and workflow steps before opening the plan. Ask “What needs attention tomorrow?” or “Where are we going?” and open an answer to inspect its source. See the [planner tour, privacy limits and packaging guide](docs/OWNER-PLANNER.md).
+
+**More tools** opens Business Studio and Daily Desk. In Business Studio choose **Discover my data** for additional import controls or **Build my own check** in the work queue to teach a custom check.
 
 | Business | What the owner teaches | What the app checks |
 | --- | --- | --- |
@@ -42,7 +46,7 @@ To rebuild the download from source, use Node 24, run `npm ci`, then `npm run de
 | Laundry or meal service | Which regular pickups or visits might be due? | Changes, pauses and proposed recurring visits |
 | Florist | Which orders or amounts differ between two delivery sheets? | Gift recipients, changed times and collection instructions |
 
-**Try it with fictional records.** Run `npm ci` with Node 24 and then `npm run demo:dispatch`. Open `release/Daylist/Daylist.html` and choose **Try the learning demo** for a workshop, or **Try a laundry pickup** to review a weekly service. The offline pages run on the device. A business owner reviews the suggested tasks. The pages do not send messages, place orders or take payments.
+**Try it with fictional records.** Run `npm ci` with Node 24 and then `npm run demo:dispatch`. Open `release/Daylist/Daylist.html` and choose **More tools**. Choose **Try the learning demo** for a workshop, or **Try a laundry pickup** to review a weekly service. The offline pages run on the device. A business owner reviews the suggested tasks. The pages do not send messages, place orders or take payments.
 
 The project began with a flower shop. Daylist is the local work desk. The optional florist integrations below remain separate from the offline tools. If you use the online payment adapter, see [payment verification and test limits](docs/PAYMENT-REVIEW.md).
 

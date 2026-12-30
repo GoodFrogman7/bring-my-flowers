@@ -9,6 +9,7 @@ import {supportsWorkspaces,workspaceStore} from './daylistStore';
 import {AddressInfo} from 'node:net';
 import {mappingSchema,mappingPrompt,numbered,readLabels,roles} from '../src/business/studioImport';
 import {LocalOllama} from '../src/llm/localOllama';
+import {askPrompt,askSchema,parseAsk,classifyAsk} from '../src/business/planner';
 import {intentPrompt, intentSchema, parsePlan, triagePrompt, triageSchema, validatedHint} from '../src/business/dayAgent';
 
 const host='127.0.0.1';
@@ -83,7 +84,7 @@ async function main() {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
     }
     if(req.method==='GET' && req.url==='/status') return end(200,{model:model?.model??null});
-    if(req.method!=='POST' || !['/plan','/triage','/workspace','/suggest','/vault'].includes(req.url??'')) return end(404);
+    if(req.method!=='POST' || !['/plan','/triage','/workspace','/suggest','/vault','/interpret'].includes(req.url??'')) return end(404);
     if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') return end(403);
     if(req.url==='/workspace'||req.url==='/vault') {
       if(!supportsWorkspaces) return end(503);
@@ -99,6 +100,7 @@ async function main() {
         return end(reply.status,reply.data);
       }catch { return end(400); }
     }
+    if(req.url==='/interpret'&&!vault.access(req.headers['x-bmf-session']))return end(401);
     if(!model || busy) return end(503);
     const local=model;
     try {
@@ -121,6 +123,16 @@ async function main() {
         }finally{busy=false;}
       }
       const {question}=payload;
+      if(req.url==='/interpret'){
+        if(typeof question!=='string'||!question.trim()||question.length>300||Object.keys(payload).length!==1)return end(400);
+        if(busy||local!==model)return end(503);
+        busy=true;
+        try {
+          // The model may propose an intent. It never supplies facts, amounts, IDs or commands.
+          const hint=parseAsk(await local.plan(askPrompt,question,askSchema,true));
+          return hint ? end(200,{...hint,when:classifyAsk(question).when}) : end(422);
+        } finally {busy=false;}
+      }
       const triage=req.url==='/triage';
       if(typeof question!=='string'||!question.trim()||question.length>(triage?1100:500)) return end(400);
       if(busy || local!==model) return end(503);
@@ -140,7 +152,7 @@ async function main() {
   server.listen(0,host);
   await once(server,'listening');
   const url='http://'+host+':'+(server.address() as AddressInfo).port;
-  console.log('Daylist · only on this computer: '+url+'\nKeep this window open. Press Ctrl+C to close.');
+  console.log('LocalDaybook · only on this computer: '+url+'\nKeep this window open. Press Ctrl+C to close.');
   if(process.argv.includes('--open') && process.platform==='win32') {
     spawn('explorer.exe',[url],{windowsHide:true,stdio:'ignore'}).on('error',()=>console.log('Open the address above in your browser.'));
   }

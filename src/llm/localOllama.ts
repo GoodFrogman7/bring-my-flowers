@@ -75,7 +75,7 @@ export class LocalOllama {
     return await response.json() as T;
   }
 
-  async plan(system: string, prompt: string, schema: Record<string, unknown>): Promise<unknown> {
+  async plan(system: string, prompt: string, schema: Record<string, unknown>, shortClassification = false): Promise<unknown> {
     if (system.length + prompt.length > 16384 || JSON.stringify(schema).length > 24576) {
       throw new LocalOllamaError('invalid', 'The local planning request is too large.');
     }
@@ -99,7 +99,7 @@ export class LocalOllama {
         think: false,
         format: schema,
         options: {
-          temperature: 0, num_predict: 384, num_ctx: 4096,
+          temperature: 0, num_predict: shortClassification ? 64 : 384, num_ctx: shortClassification ? 1024 : 4096,
           ...(gpu && /^\d+$/.test(gpu) ? { num_gpu: Number(gpu) } : {})
         },
         ...(keepAlive ? { keep_alive: /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive } : {})

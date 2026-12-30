@@ -1,9 +1,9 @@
 LOCALDAYBOOK    /    OFFLINE REVIEW
 For the owner and the person checking the day's work
 
-For general business routines, open Daylist.html first. Try the print shop,
-rental counter or bakery. Review a rule and approve it. Try the next list
-to see work change. Choose Discover my data to enter your own records.
+Open Daylist.html and choose Flower shop to check a gift payment or Print
+shop to check a missing proof. Choose your files or paste a table to try
+your own plan. More tools opens the older studio and custom routines.
 These browser previews forget edits after reload.
 
 For the separate delivery comparison, open Compare-deliveries.html in a recent Chrome or Edge

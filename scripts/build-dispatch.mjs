@@ -15,7 +15,17 @@ for (const [entry,templateFile,placeholder,outputFile] of [
         chunk.dynamicImports.length) {
       throw Error('Offline page must contain one self-contained script.');
     }
-    const template = await readFile('pilot/'+templateFile,'utf8');
+    let template = await readFile('pilot/'+templateFile,'utf8');
+    if(entry==='app.js'){
+      const css=await readFile('pilot/planner.css','utf8');
+      const names='arrow-left arrow-right arrow-up arrow-down calendar-days calendar-clock check chevron-right circle-alert circle-check clipboard-list file-up flower-2 folder-open list-checks message-circle pencil printer shield-check undo-2 x'.split(' ');
+      const icons=await Promise.all(names.map(async name=>{
+        const source=await readFile('node_modules/lucide-static/icons/'+name+'.svg','utf8');
+        const svg=source.slice(source.indexOf('<svg')).replace(/xmlns="[^"]+"/,'aria-hidden="true" focusable="false"');
+        return '<template id="i-'+name+'">'+svg+'</template>';
+      }));
+      template=template.replace('/* PLANNER_STYLE */',()=>css).replace('<!-- PLANNER_ICONS -->',()=>icons.join(''));
+    }
     const script = chunk.code.replace(/\r\n/g, '\n').replace(/<\/script/gi,'<\\/script');
     const hash = createHash('sha256').update(script).digest('base64');
     const html = template.replace('SCRIPT_HASH',hash).replace('/* '+placeholder+' */',()=>script);
@@ -29,7 +39,7 @@ const server = await rolldown({input:'scripts/daylist.ts', platform:'node',exter
 try {
   await server.write({format:'cjs',file:'release/Daylist/daylist.cjs'});
 } finally { await server.close(); }
-const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conversions/LICENSE.md','fflate/LICENSE','xlsx/LICENSE'];
+const licenses = ['node-fetch/LICENSE.md','whatwg-url/LICENSE.txt','webidl-conversions/LICENSE.md','fflate/LICENSE','xlsx/LICENSE','lucide-static/LICENSE'];
 const notices = await Promise.all(licenses.map(async name => name+'\n'+await readFile('node_modules/'+name,'utf8')));
 notices.push('tr46 0.0.3 · MIT · Sebastian Mayr\n'+notices[1].slice(notices[1].indexOf('Permission is hereby granted')));
 await writeFile('release/Daylist/NOTICE.txt', notices.join('\n\n'));
